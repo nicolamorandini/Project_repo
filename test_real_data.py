@@ -89,6 +89,27 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0, str(app.exception))
         self.assertTrue(any(x.label == 'Total including time' for x in app.metric))
 
+    @patch('workplace.journey')
+    @patch('workplace.addresses')
+    def test_workplace_changes_replace_the_previous_routes_and_fares(self, addresses, journey):
+        from streamlit.testing.v1 import AppTest
+        addresses.side_effect = lambda query: [(query, 47.4, 8.5 if query == 'Office A' else 8.7)]
+        journey.side_effect = lambda origin, dest, mode, date: (
+            (15, None, 2) if dest[1] == 8.5 else (40, None, 4))
+        with patch('transport_pipeline.next_tuesday', return_value='2026-12-01'):
+            app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+            app.selectbox(key='apartment_choice').select(86103282).run(timeout=60)
+            for workplace, expected in [('Office A', 'CHF 4,258.00'), ('Office B', 'CHF 4,341.00')]:
+                app.text_input[0].set_value(workplace).run(timeout=60)
+                self.assertFalse(app.exception)
+                self.assertEqual(next(m.value for m in app.metric if m.label == 'Estimated real cost / month'), expected)
+                self.assertEqual(len(app.dataframe[1].value), 1)
+            journey.side_effect = ValueError('No connection')
+            app.text_input[0].set_value('Office C').run(timeout=60)
+            self.assertFalse(app.exception)
+            self.assertFalse(any(m.label == 'Estimated real cost / month' for m in app.metric))
+            self.assertTrue(any(m.label.startswith('Gross rent / month') for m in app.metric))
+
     @patch('listing_preview.requests.get')
     def test_zurich_preview_resolves_flatfox_photo_paths(self, get):
         from listing_preview import fetch_listing_preview

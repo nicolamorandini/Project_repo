@@ -267,3 +267,24 @@ the cost files to the shared repository.
 AI assistance is acknowledged in the generated Python files.
 The shared project tracker contains the contribution matrix and AI log,
 which the team updates as work progresses.
+
+### Workplace journeys
+
+Enter a Swiss workplace street, number and town in the sidebar and check the
+matched address. A blank field selects the existing Zürich HB station-based
+comparison. With a workplace selected, each new apartment selection routes
+from its listing coordinates. The public transport ranking compares apartments
+checked for that workplace. Changing the destination starts a new comparison.
+
+Swiss address search uses [swisstopo](https://www.geo.admin.ch/). Public
+transport uses [Transport API](https://transport.opendata.ch/) connections
+for the next Tuesday at 08:00, including the walking legs. NetworkPass prices
+are estimates from the listed transit stops, the selected class and pass,
+and the tariff validity date. The bundled stop lookup contains the unambiguous
+single-zone entries from the [ZVV stop directory (15 December 2024)](https://www.zvv.ch/content/dam/zvv/publikationen/verzeichnisse/haltestellen-zonen.pdf).
+Express services may cross additional zones between stops. Unmatched stops
+or expired tariffs require a fare input for the selected apartment.
+
+Bike and car estimates use [OSRM / OpenStreetMap](https://routing.openstreetmap.de/).
+Motorbike uses the car road profile as an approximation. The vehicle calculator
+applies your cost assumptions to the returned route length and time.

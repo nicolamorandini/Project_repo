@@ -64,22 +64,27 @@ def predict_rents(listings, base=BASE):
     return result, {'year_median': float(median), 'mae': mae, 'test_count': len(test)}
 
 
+def valid_pass_prices(base=BASE, fare_class=2, annual=False, today=None):
+    today = pd.Timestamp(today or pd.Timestamp.today().date())
+    prices = pd.read_csv(base / 'zvv_pass_prices.csv')
+    prices = prices[(prices.fare_class == fare_class) &
+                    (pd.to_datetime(prices.valid_from) <= today) &
+                    (pd.to_datetime(prices.valid_until) >= today)].copy()
+    prices['transport_monthly'] = prices.annual_chf / 12 if annual else prices.monthly_chf
+    return prices
+
+
 def load_transport(base=BASE, fare_class=2, annual=False, today=None):
     """Join the team's route-zone CSV and valid tariff rows; preserve missing times."""
-    today = pd.Timestamp(today or pd.Timestamp.today().date())
     places = pd.read_csv(base / 'municipalities.csv')
     # A journey within Zürich city to HB stays in zone 110, charged as two zones.
     # This supplies a fare only. Each apartment still has its own travel time.
     if 'Zürich' not in places.municipality.values:
         places = pd.concat([places, pd.DataFrame([{'municipality': 'Zürich',
                                                    'route_zone_count': 2}])], ignore_index=True)
-    prices = pd.read_csv(base / 'zvv_pass_prices.csv')
-    prices = prices[(prices.fare_class == fare_class) &
-                    (pd.to_datetime(prices.valid_from) <= today) &
-                    (pd.to_datetime(prices.valid_until) >= today)].copy()
+    prices = valid_pass_prices(base, fare_class, annual, today)
     places['fare_level'] = places.route_zone_count.clip(upper=6)
     result = places.merge(prices, on='fare_level', how='left', validate='many_to_one')
-    result['transport_monthly'] = result.annual_chf / 12 if annual else result.monthly_chf
     columns = ['municipality', 'pt_minutes', 'bike_minutes', 'car_minutes', 'bike_km', 'car_km', 'travel_date']
     path = base / 'transport.db'
     if path.exists():

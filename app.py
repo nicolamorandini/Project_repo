@@ -6,14 +6,16 @@ municipality comparison, filters and cost chart to Jordi's real-data app.
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
+from requests import RequestException
+from workplace import addresses, journey
+from transport_pipeline import next_tuesday
 from listing_preview import fetch_listing_preview
-from real_data import load_listings, predict_rents, load_transport
+from real_data import load_listings, predict_rents, load_transport, valid_pass_prices
 from costs import calculate_monthly_cost, calculate_ranking_score, salary_to_hourly_value
 from transport_modes import calculate_transport_cost
 
 st.set_page_config(page_title='Where Should I Live?', layout='wide')
 st.title('Where Should I Live?')
-st.caption('Compare real Flatfox asking rents and monthly commuting costs to Zürich HB.')
 
 @st.cache_data
 def listing_data():
@@ -49,6 +51,21 @@ except Exception as error:
     st.stop()
 
 st.sidebar.header('Your preferences')
+address = st.sidebar.text_input('Workplace address (optional)', placeholder='Street, number and Swiss town',
+                                help='Leave empty to use the Zürich HB station estimates.').strip()
+destination = None
+if address:
+    try:
+        matches = addresses(address)
+    except (RequestException, ValueError, KeyError):
+        st.error('Swiss address search is unavailable. Please retry.')
+        st.stop()
+    if not matches:
+        st.info('No workplace address found. Include the street, house number and Swiss town.')
+        st.stop()
+    destination = st.sidebar.selectbox('Matched workplace', matches, format_func=lambda item: item[0])
+destination_name = destination[0] if destination else 'Zürich HB'
+st.caption(f'Compare real Flatfox asking rents and monthly commuting costs to {destination_name}.')
 salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=0.0)
 weekly_hours = st.sidebar.number_input('Weekly working hours', min_value=1.0, value=40.0)
 fraction = st.sidebar.slider('Fraction of hourly pay assigned to travel time', 0.0, 1.0, 1.0, 0.1)
@@ -67,16 +84,15 @@ if mode == 'Public transport':
                     'Rent + transport': 'cash_cost_monthly'}
     rank_by = st.sidebar.selectbox('Rank by', list(sort_columns))
 p = st.sidebar.slider('Fair-rent ranking weight p', 0.0, 1.0, 0.0, 0.1)
-try:
-    transport = load_transport(fare_class=fare_class, annual=annual)
-except Exception as error:
-    st.error(f'Transport data cannot be read: {error}')
-    st.stop()
-
-# Use Jan's spelling normalization only where the result names a known route.
-route_names = transport.set_index(municipality_key(transport.municipality)).municipality
-canonical = municipality_key(listings.municipality).map(route_names)
-listings = listings.assign(municipality=canonical.fillna(listings.municipality))
+if not destination:
+    try:
+        transport = load_transport(fare_class=fare_class, annual=annual)
+    except Exception as error:
+        st.error(f'Transport data cannot be read: {error}')
+        st.stop()
+    route_names = transport.set_index(municipality_key(transport.municipality)).municipality
+    canonical = municipality_key(listings.municipality).map(route_names)
+    listings = listings.assign(municipality=canonical.fillna(listings.municipality))
 municipalities = st.sidebar.multiselect('Municipalities (empty = all)', sorted(listings.municipality.unique()))
 room_filter = listings.rooms.eq(rooms) if room_match == 'Exactly' else listings.rooms.ge(rooms)
 filtered = listings[(listings.rent_gross <= budget) & room_filter].copy()
@@ -89,7 +105,38 @@ if filtered.empty:
 st.caption(f'{len(filtered)} matching listings. Asking rents are snapshots; check availability on Flatfox.')
 st.info(f'Fair rent is a model estimate. Held-out mean absolute error: CHF {metadata["mae"]:.0f}/month. '
         'Some displayed listings were used to train the model, so their estimates are not independent valuations.')
-joined = filtered.merge(transport, on='municipality', how='left', validate='many_to_one')
+route_scope = 'HB'
+if destination:
+    travel_date = next_tuesday()
+    route_scope = f'{destination[1:]}/{mode}/{travel_date}'
+    if st.session_state.get('route_scope') != route_scope:
+        st.session_state.route_scope = route_scope
+        st.session_state.workplace_routes = {}
+    routes = st.session_state.workplace_routes
+    selected = st.session_state.get('apartment_choice')
+    by_id = filtered.set_index('id')
+    if selected not in by_id.index:
+        selected = by_id.index[0]
+    origin = by_id.loc[selected]
+    try:
+        routes[selected] = journey((float(origin.lat), float(origin.lon)), destination[1:], mode, travel_date)
+    except (RequestException, ValueError, TypeError, KeyError, IndexError):
+        routes.pop(selected, None)
+        st.warning('No route returned for this apartment and workplace. Retry or enter the trip details below.')
+    # Start from listing data only. Never carry HB fares or station times into workplace results.
+    joined = filtered.copy()
+    joined['travel_date'] = travel_date
+    prefix = {'Public transport': 'pt', 'Bike': 'bike', 'Car': 'car', 'Motorbike': 'motorbike'}[mode]
+    joined[prefix + '_minutes'] = joined.id.map({i: r[0] for i, r in routes.items()})
+    joined[prefix + '_km'] = joined.id.map({i: r[1] for i, r in routes.items()})
+    prices = valid_pass_prices(fare_class=fare_class, annual=annual, today=travel_date)
+    rates = {**prices.set_index('fare_level').transport_monthly.to_dict(), 0: 0.0}
+    joined['transport_monthly'] = joined.id.map({i: rates.get(r[2]) for i, r in routes.items()})
+    st.caption(f'Routes start at the listing coordinates and end at {destination_name}. '
+               'Select apartments to compare their routes. Address search: swisstopo. '
+               'Road routes: OSRM / © OpenStreetMap contributors.')
+else:
+    joined = filtered.merge(transport, on='municipality', how='left', validate='many_to_one')
 
 st.subheader('Apartment locations')
 map_col, preview_area = st.columns([1.7, 1], gap='medium')
@@ -114,8 +161,12 @@ else:
     map_col.caption(f'Click a pin to preview an apartment. {len(coordinates):,} of {len(filtered):,} matching listings mapped.')
 
 if mode == 'Public transport':
-    st.caption('Travel times: municipality station → Zürich HB, not door to door. '
-               'Pass prices and route-zone counts come from the team CSVs; expired tariffs are excluded.')
+    if destination:
+        st.caption(f'Timetable search for {travel_date} at 08:00, including access and transfer time. '
+                   'Monthly pass estimates use ZVV zones of the scheduled transit stops. Rankings cover checked routes.')
+    else:
+        st.caption('Travel times: municipality station → Zürich HB, not door to door. '
+                   'Pass prices and route-zone counts come from the team CSVs; expired tariffs are excluded.')
     needs_time = days > 0 and hourly > 0
     ready = joined.transport_monthly.notna() & (joined.pt_minutes.notna() | (not needs_time))
     ranked = joined.loc[ready].copy()
@@ -145,8 +196,12 @@ if mode == 'Public transport':
         st.dataframe(ranked[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict',
                             'pt_minutes', 'transport_monthly', 'cash_cost_monthly', 'time_cost_monthly',
                             'total_cost_monthly', 'score', 'travel_date', 'url']].reset_index(drop=True))
-    st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} lack a required fare or travel time.')
-    if not ready.all():
+    if destination:
+        st.caption(f'{len(ranked)} of {len(joined)} matching apartments have a priced route to this workplace. '
+                   'Choose another map pin or apartment to check its journey.')
+    else:
+        st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} lack a required fare or travel time.')
+    if not destination and not ready.all():
         with st.expander('Listings excluded from public transport ranking'):
             st.dataframe(joined.loc[~ready, ['id', 'municipality', 'rent_gross', 'fair_rent', 'url']])
         st.info('For a personal estimate, select an excluded apartment and enter its missing commute details.')
@@ -190,17 +245,17 @@ if flat.model_training_listing:
 
 if mode == 'Public transport':
     minutes, monthly = flat.pt_minutes, flat.transport_monthly
-    if flat.municipality == 'Zürich' and pd.notna(monthly):
+    if not destination and flat.municipality == 'Zürich' and pd.notna(monthly):
         info_col.caption(f'Zürich city pass to HB (within zone 110) · CHF {monthly:,.2f}/month.')
     if (pd.isna(minutes) and needs_time) or pd.isna(monthly):
         with preview_area.expander('Enter missing commute details'):
             st.caption('These inputs apply to the selected apartment and fare only.')
             if pd.isna(minutes) and needs_time:
                 minutes = st.number_input('One-way commute (minutes)', min_value=0.0, value=None,
-                                          key=f'pt_minutes_{listing_id}')
+                                          key=f'pt_minutes_{listing_id}_{route_scope}')
             if pd.isna(monthly):
                 monthly = st.number_input('Monthly equivalent fare (CHF)', min_value=0.0, value=None,
-                                          key=f'pt_fare_{listing_id}_{fare_class}_{annual}')
+                                          key=f'pt_fare_{listing_id}_{fare_class}_{annual}_{route_scope}')
         if monthly is None or (needs_time and minutes is None):
             if monthly is None:
                 preview_total.metric('Gross rent / month · fare pending', f'CHF {flat.rent_gross:,.2f}')
@@ -210,15 +265,19 @@ if mode == 'Public transport':
             st.stop()
         info_col.caption('Includes your manually entered commute details.')
     elif pd.notna(minutes):
-        st.write(f'{flat.station} → Zürich HB: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
+        start = 'Apartment' if destination else flat.station
+        st.write(f'{start} → {destination_name}: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
 else:
     # Do not invent vehicle prices or infer motorbike travel time from a car route.
-    prefix = 'bike' if mode == 'Bike' else 'car' if mode == 'Car' else None
+    prefix = mode.lower() if destination or mode != 'Motorbike' else None
     km = flat.get(f'{prefix}_km') if prefix else None
     time = flat.get(f'{prefix}_minutes') if prefix else None
-    key = f'{listing_id}_{mode}'
-    st.caption('Enter your own vehicle costs. Missing route data must be supplied explicitly; no fictional defaults are used. '
-               'Stored routes, where available, are from the municipality station, not the apartment.')
+    key = f'{listing_id}_{mode}_{route_scope}'
+    if destination:
+        st.caption(f'Apartment → {destination_name}. Distance and time follow the selected road route. '
+                   + ('Motorbike estimates use the car road profile.' if mode == 'Motorbike' else ''))
+    else:
+        st.caption('Stored routes, where available, are from the municipality station to Zürich HB.')
     distance = st.number_input('One-way route distance (km)', min_value=0.0, value=float(km) if pd.notna(km) else None, key=key+'km')
     minutes = st.number_input('One-way route time (minutes)', min_value=0.0, value=float(time) if pd.notna(time) else None, key=key+'time')
     energy = st.number_input('Energy/fuel cost per km (CHF; enter 0 for a regular bike)', min_value=0.0, value=None, key=mode+'energy')
