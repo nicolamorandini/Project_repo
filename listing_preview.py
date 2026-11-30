@@ -1,4 +1,6 @@
 """Public Flatfox listing metadata for the map card. Generated with ChatGPT, 2026-11-30."""
+from urllib.parse import urljoin
+
 import requests
 import streamlit as st
 
@@ -19,5 +21,12 @@ def fetch_listing_preview(listing_id):
     cover = listing.get('cover_image')
     photo = None
     if isinstance(cover, dict):
-        photo = cover.get('url_listing_search') or cover.get('url_thumb_m') or cover.get('url')
+        for field in ('url_listing_search', 'url_thumb_m', 'url'):
+            path = cover.get(field)
+            if isinstance(path, str) and path.strip():
+                # Flatfox also serves signed thumbnails relative to its own domain.
+                url = urljoin('https://flatfox.ch/', path.strip())
+                if url.startswith(('https://', 'http://')):
+                    photo = url
+                    break
     return {'address': listing.get('public_address'), 'photo': photo}

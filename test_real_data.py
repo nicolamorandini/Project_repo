@@ -79,6 +79,25 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0, str(app.exception))
         self.assertTrue(any(x.label == 'Total including time' for x in app.metric))
 
+    @patch('listing_preview.requests.get')
+    def test_zurich_preview_resolves_flatfox_photo_paths(self, get):
+        from listing_preview import fetch_listing_preview
+        from streamlit.testing.v1 import AppTest
+
+        fetch_listing_preview.clear()
+        self.addCleanup(fetch_listing_preview.clear)
+        address = 'Rebgasse 8, 8004 Zürich'
+        thumbnail = '/thumb/ff/cover.jpg?alias=listing_search&signature=example'
+        get.return_value.json.return_value = {
+            'pk': 86103282, 'public_address': address,
+            'cover_image': {'url_listing_search': thumbnail}}
+        app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+        app.selectbox(key='apartment_choice').select(86103282).run(timeout=60)
+        self.assertFalse(app.exception)
+        self.assertTrue(any(x.value == address for x in app.subheader))
+        self.assertEqual(fetch_listing_preview(86103282)['photo'], 'https://flatfox.ch' + thumbnail)
+        self.assertTrue(any(x.label == 'Estimated real cost / month' for x in app.metric))
+
     @patch('listing_preview.fetch_listing_preview',
            return_value={'address': 'Zugerstrasse 9, 8918 Unterlunkhofen', 'photo': None})
     def test_preview_uses_selected_apartment_and_personal_commute_inputs(self, lookup):
