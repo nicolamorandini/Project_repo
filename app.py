@@ -4,7 +4,9 @@ AI assistance: ChatGPT, 2026-11-28 and 2026-11-30. Adapted Jan's map,
 municipality comparison, filters and cost chart to Jordi's real-data app.
 """
 import pandas as pd
+import pydeck as pdk
 import streamlit as st
+from listing_preview import fetch_listing_preview
 from real_data import load_listings, predict_rents, load_transport
 from costs import calculate_monthly_cost, calculate_ranking_score, salary_to_hourly_value
 from transport_modes import calculate_transport_cost
@@ -23,6 +25,20 @@ def municipality_key(names):
     """Normalize spelling for lookup against the team's route table."""
     return (names.str.strip().str.casefold().str.replace(r'\s+zh$', '', regex=True)
             .str.replace('–', '-', regex=False).str.replace('zuerich', 'zürich', regex=False))
+
+
+def select_map_pin():
+    """Use the picked listing ID across reruns, even when ranking order changes."""
+    picked = st.session_state.apartment_map.selection.objects.get('apartments', [])
+    if picked:
+        st.session_state.pin_id = picked[0]['id']
+        st.session_state.apartment_choice = picked[0]['id']
+    else:
+        st.session_state.pop('pin_id', None)
+
+
+def clear_pin():
+    st.session_state.pop('pin_id', None)
 
 
 try:
@@ -76,12 +92,26 @@ st.info(f'Fair rent is a model estimate. Held-out mean absolute error: CHF {meta
 joined = filtered.merge(transport, on='municipality', how='left', validate='many_to_one')
 
 st.subheader('Apartment locations')
-coordinates = filtered.loc[filtered.lat.between(-90, 90) & filtered.lon.between(-180, 180), ['lat', 'lon']]
+map_col, preview_area = st.columns([1.7, 1], gap='medium')
+coordinates = filtered.loc[filtered.lat.between(-90, 90) & filtered.lon.between(-180, 180),
+                           ['id', 'lat', 'lon', 'municipality']]
 if coordinates.empty:
-    st.info('No matching listings have mappable coordinates.')
+    map_col.info('No matching listings have mappable coordinates.')
 else:
-    st.map(coordinates, latitude='lat', longitude='lon')
-    st.caption(f'{len(coordinates):,} of {len(filtered):,} matching listings mapped, including apartments without a commute estimate.')
+    # One pickable marker per location. The preview selector exposes every unit at that pin.
+    pins = coordinates.drop_duplicates(['lat', 'lon'])
+    bounds = pins[['lon', 'lat']]
+    view = pdk.data_utils.compute_view([bounds.min().tolist(), bounds.max().tolist()])
+    view.zoom = min(view.zoom - 1, 15)
+    layer = pdk.Layer('ScatterplotLayer', pins, id='apartments', get_position='[lon, lat]',
+                      pickable=True, auto_highlight=True, get_fill_color=[165, 62, 78, 215],
+                      radius_min_pixels=7, radius_max_pixels=7, stroked=True,
+                      get_line_color=[255, 255, 255], line_width_min_pixels=1)
+    map_col.pydeck_chart(pdk.Deck(layers=[layer], initial_view_state=view, map_style=None,
+                             tooltip={'text': '{municipality} · Click to preview'}),
+                    key='apartment_map', on_select=select_map_pin, selection_mode='single-object',
+                    alt='Clickable map of filtered apartment listings')
+    map_col.caption(f'Click a pin to preview an apartment. {len(coordinates):,} of {len(filtered):,} matching listings mapped.')
 
 if mode == 'Public transport':
     st.caption('Travel times: municipality station → Zürich HB, not door to door. '
@@ -123,23 +153,58 @@ else:
     st.subheader('Choose an apartment for your vehicle cost calculation')
     st.dataframe(filtered[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict', 'url']])
 
-st.subheader('Apartment details and cost breakdown')
 detail_order = list(ranked.id) + list(filtered.loc[~filtered.id.isin(ranked.id), 'id']) if mode == 'Public transport' else list(filtered.id)
 options = filtered.set_index('id').loc[detail_order]
-listing_id = st.selectbox('Apartment', list(options.index), format_func=lambda i: f'{i} — {options.loc[i, "municipality"]} — CHF {options.loc[i, "rent_gross"]:,.0f}')
+pin_id = st.session_state.get('pin_id')
+if pin_id in options.index:
+    pin = options.loc[pin_id]
+    options = options[(options.lat == pin.lat) & (options.lon == pin.lon)]
+    preview_area.button('Browse all matching apartments', on_click=clear_pin)
+else:
+    clear_pin()
+if st.session_state.get('apartment_choice') not in options.index:
+    st.session_state.apartment_choice = options.index[0]
+listing_id = preview_area.selectbox('Apartment', options.index.tolist(), key='apartment_choice',
+    format_func=lambda i: f'{i} — {options.loc[i, "municipality"]} — CHF {options.loc[i, "rent_gross"]:,.0f}')
 flat = joined[joined.id == listing_id].iloc[0]
+info_col = preview_area.container(border=True)
+with info_col:
+    preview = fetch_listing_preview(int(listing_id))
+    if preview and preview['photo']:
+        st.image(preview['photo'], width='stretch', caption='Listing photo · Flatfox')
+    else:
+        st.caption('Listing photo unavailable from Flatfox.')
+    info_col.subheader((preview or {}).get('address') or flat.municipality)
+    if not (preview or {}).get('address'):
+        info_col.caption('Street address unavailable from Flatfox.')
+    info_col.write(f'{flat.rooms:g} rooms · {flat.surface_m2:g} m² · Gross rent CHF {flat.rent_gross:,.0f}/month')
+    preview_total = info_col.empty()
+    info_col.caption('Monthly gross rent + transport + the value you assign to commuting time.')
+    info_col.link_button('View listing on Flatfox', flat.url)
+
+st.subheader('Apartment details and cost breakdown')
 st.write(f'Gross rent: **CHF {flat.rent_gross:,.0f}** · Model fair rent: **CHF {flat.fair_rent:,.0f}** · {flat.verdict}')
-st.link_button('View listing on Flatfox', flat.url)
 if flat.model_training_listing:
     st.caption('This listing was in the model training set.')
 
 if mode == 'Public transport':
-    if pd.isna(flat.pt_minutes) or pd.isna(flat.transport_monthly):
-        st.warning('A complete cost cannot be calculated for this apartment: its route time or valid tariff is missing.')
-        st.stop()
-    minutes = float(flat.pt_minutes)
-    monthly = float(flat.transport_monthly)
-    st.write(f'{flat.station} → Zürich HB: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
+    minutes, monthly = flat.pt_minutes, flat.transport_monthly
+    if pd.isna(minutes) or pd.isna(monthly):
+        with preview_area.expander('Enter missing commute details'):
+            st.caption('These inputs apply to the selected apartment and fare only.')
+            if pd.isna(minutes):
+                minutes = st.number_input('One-way commute (minutes)', min_value=0.0, value=None,
+                                          key=f'pt_minutes_{listing_id}')
+            if pd.isna(monthly):
+                monthly = st.number_input('Monthly equivalent fare (CHF)', min_value=0.0, value=None,
+                                          key=f'pt_fare_{listing_id}_{fare_class}_{annual}')
+        if minutes is None or monthly is None:
+            preview_total.metric('Estimated real cost / month', 'Unavailable')
+            st.warning('A complete cost cannot be calculated for this apartment: its route time or valid tariff is missing.')
+            st.stop()
+        info_col.caption('Includes your manually entered commute details.')
+    else:
+        st.write(f'{flat.station} → Zürich HB: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
 else:
     # Do not invent vehicle prices or infer motorbike travel time from a car route.
     prefix = 'bike' if mode == 'Bike' else 'car' if mode == 'Car' else None
@@ -155,6 +220,7 @@ else:
     ownership = st.number_input('Annual insurance, vehicle taxes and depreciation (CHF)', min_value=0.0, value=None, key=mode+'ownership')
     parking = st.number_input('Monthly parking cost (CHF)', min_value=0.0, value=None, key=mode+'parking')
     if any(value is None for value in [distance, minutes, energy, maintenance, ownership, parking]):
+        preview_total.metric('Estimated real cost / month', 'Awaiting vehicle inputs')
         st.info('Complete all vehicle inputs, using 0 where a cost does not apply.')
         st.stop()
     vehicle = calculate_transport_cost(mode.lower(), distance, int(days), energy, maintenance, ownership, parking)
@@ -162,7 +228,8 @@ else:
     st.caption('Full vehicle ownership cost is included, even with zero commuting days. Depreciation is loss of value, not a monthly bill. '
                'Do not include energy, maintenance or parking twice.')
 
-cost = calculate_monthly_cost(float(flat.rent_gross), monthly, minutes, int(days), hourly)
+cost = calculate_monthly_cost(float(flat.rent_gross), float(monthly), float(minutes), int(days), hourly)
+preview_total.metric('Estimated real cost / month', f'CHF {cost["total_cost_monthly"]:,.2f}')
 score = calculate_ranking_score(cost['total_cost_monthly'], float(flat.rent_gross), float(flat.fair_rent), p)
 a, b, c = st.columns(3)
 a.metric('Transport / month', f'CHF {monthly:,.2f}')

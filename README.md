@@ -31,6 +31,14 @@ Select an apartment to see its monthly rent, transport cost and commuting
 time value in one chart. For bike, motorbike and car, enter the selected
 apartment's missing route and ownership inputs to see its breakdown.
 
+Click a map pin to see the listing's public Flatfox address, cover photo
+when available, and estimated monthly cost. Units sharing coordinates
+appear in the apartment selector at that pin. Photos and addresses are
+looked up by listing ID and cached for 15 minutes. Cost estimates use the
+saved rent and your current commuting preferences. For uncovered public
+transport routes, you can enter a one-way time and monthly fare in the
+preview. These personal inputs apply to the selected apartment only.
+
 The model predicts CHF/m²; `real_data.py` multiplies by living area.
 It reproduces the notebook's original training/test split to recover the
 training year median (2012) and held-out MAE (CHF 530.01). Training listings

@@ -79,5 +79,29 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0, str(app.exception))
         self.assertTrue(any(x.label == 'Total including time' for x in app.metric))
 
+    @patch('listing_preview.fetch_listing_preview',
+           return_value={'address': 'Zugerstrasse 9, 8918 Unterlunkhofen', 'photo': None})
+    def test_preview_uses_selected_apartment_and_personal_commute_inputs(self, lookup):
+        from streamlit.testing.v1 import AppTest
+        app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+        app.multiselect[0].set_value(['Unterlunkhofen'])
+        next(x for x in app.number_input if x.label.startswith('Maximum gross')).set_value(1000.0)
+        next(x for x in app.number_input if x.label.startswith('Annual salary')).set_value(83200)
+        app.run(timeout=60)
+        self.assertFalse(app.exception)
+        lookup.assert_called_with(86455995)
+        self.assertTrue(any(x.value == 'Zugerstrasse 9, 8918 Unterlunkhofen' for x in app.subheader))
+        total_label = 'Estimated real cost / month'
+        self.assertEqual(next(x.value for x in app.metric if x.label == total_label), 'Unavailable')
+        next(x for x in app.number_input if x.label == 'One-way commute (minutes)').set_value(30)
+        next(x for x in app.number_input if x.label == 'Monthly equivalent fare (CHF)').set_value(100)
+        app.run(timeout=60)
+        self.assertFalse(app.exception)
+        rent = load_listings().set_index('id').at[86455995, 'rent_gross']
+        # Twenty return trips of one hour, valued at CHF 40 per hour.
+        expected = f'CHF {rent + 100 + 800:,.2f}'
+        self.assertEqual(next(x.value for x in app.metric if x.label == total_label), expected)
+        self.assertEqual(next(x.value for x in app.metric if x.label == 'Total including time'), expected)
+
 if __name__ == '__main__':
     unittest.main()
