@@ -16,12 +16,20 @@ The planned app compares:
 The aim is to show how a cheaper apartment can become less attractive
 once transport costs and commuting time are considered.
 
-## Current status — real-data integration, 28 November 2026
+## Combined app — 30 November 2026
 
 The app now reads 1,411 real Flatfox listings from `data/wohnungen.db`,
 uses Nicola's saved `model.joblib` for gross fair-rent predictions, and
 joins municipality transport data and tariff CSVs. It never reads
 `data/test_listings.csv` or inserts fictional listing/route values.
+
+Jan's map shows the listings matching your room, municipality and budget
+filters. For public transport, the town comparison shows the count and
+median costs of apartments with a known route and a valid fare. Sort by
+rent plus transport, total including time, or Jordi's fair-rent score.
+Select an apartment to see its monthly rent, transport cost and commuting
+time value in one chart. For bike, motorbike and car, enter the selected
+apartment's missing route and ownership inputs to see its breakdown.
 
 The model predicts CHF/m²; `real_data.py` multiplies by living area.
 It reproduces the notebook's original training/test split to recover the
@@ -32,8 +40,9 @@ the ML owner should export a preprocessing pipeline and evaluation metadata.
 
 Public transport ranking excludes listings without a matching route or
 currently valid tariff. The supplied municipality list does not cover all
-listing locations (including Zürich itself). Locations are matched exactly;
-we do not invent zones or map neighbourhoods to municipalities automatically.
+listing locations (including Zürich itself). Route matching tolerates spelling
+differences such as case and a trailing “ZH”. Neighbourhoods need a verified
+route before they can be included in transport comparisons.
 Travel times are station-to-HB, not apartment-to-office. Timetable dates
 are displayed. Refresh transport data as needed; listings are snapshots.
 

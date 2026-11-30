@@ -1,5 +1,7 @@
-"""Integration checks. AI assistance: ChatGPT, 2026-11-28."""
+"""Integration checks. AI assistance: ChatGPT, 2026-11-28 and 2026-11-30."""
 import unittest
+from functools import partial
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import shutil
@@ -31,6 +33,36 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(np.allclose(annual.transport_monthly, annual.annual_chf / 12))
             expired = load_transport(base, today='2030-01-01')
             self.assertTrue(expired.transport_monthly.isna().all())
+
+    def test_town_comparison_tracks_filtered_real_listings_and_missing_routes(self):
+        from streamlit.testing.v1 import AppTest
+
+        # Exercise the submitted fare snapshot within its validity period.
+        with patch('real_data.load_transport', partial(load_transport, today='2026-11-30')):
+            app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+            app.multiselect[0].set_value(['Uster', 'Dübendorf'])
+            next(x for x in app.number_input if x.label == 'Annual salary including 13th salary (CHF)').set_value(83200)
+            next(x for x in app.selectbox if x.label == 'Rank by').select('Total including time')
+            app.run(timeout=60)
+            self.assertFalse(app.exception)
+            towns, ranking = [x.value for x in app.dataframe]
+            self.assertEqual(set(towns.index), {'Uster', 'Dübendorf'})
+            self.assertEqual(towns['Apartments'].sum(), len(ranking))
+            pd.testing.assert_series_equal(towns['Total including time (CHF)'].sort_index(),
+                ranking.groupby('municipality').total_cost_monthly.median().round(2),
+                check_names=False)
+            self.assertTrue(ranking.total_cost_monthly.is_monotonic_increasing)
+            flats = ranking.set_index('id')
+            self.assertAlmostEqual(flats.at[86345490, 'total_cost_monthly'], 2870)
+            self.assertAlmostEqual(flats.at[86528109, 'total_cost_monthly'], 2776.6666667)
+            self.assertTrue(app.get('deck_gl_json_chart'))
+            self.assertTrue(app.get('vega_lite_chart'))
+
+            app.multiselect[0].set_value(['Zürich']).run(timeout=60)
+            self.assertFalse(app.exception)
+            self.assertTrue(app.get('deck_gl_json_chart'))
+            self.assertFalse(app.get('vega_lite_chart'))
+            self.assertTrue(any('route time or valid tariff is missing' in x.value for x in app.warning))
 
     def test_streamlit_renders_and_vehicle_missing_input_is_explicit(self):
         from streamlit.testing.v1 import AppTest
