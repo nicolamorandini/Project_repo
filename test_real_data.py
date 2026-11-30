@@ -63,6 +63,16 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(app.get('deck_gl_json_chart'))
             self.assertFalse(app.get('vega_lite_chart'))
             self.assertTrue(any('route time or valid tariff is missing' in x.value for x in app.warning))
+            app.selectbox(key='apartment_choice').select(85596108).run(timeout=60)
+            subtotal = next(x for x in app.metric if x.label.startswith('Rent + pass / month'))
+            self.assertEqual(subtotal.value, 'CHF 4,578.00')
+            next(x for x in app.number_input if x.label.startswith('Annual salary')).set_value(0).run(timeout=60)
+            self.assertFalse(app.exception)
+            total = next(x for x in app.metric if x.label == 'Estimated real cost / month')
+            self.assertEqual(total.value, 'CHF 4,578.00')
+            ranked = app.dataframe[1].value.set_index('id')
+            self.assertEqual(ranked.at[85596108, 'total_cost_monthly'], 4578)
+            self.assertTrue(pd.isna(ranked.at[85596108, 'pt_minutes']))
 
     def test_streamlit_renders_and_vehicle_missing_input_is_explicit(self):
         from streamlit.testing.v1 import AppTest
@@ -111,7 +121,7 @@ class IntegrationTests(unittest.TestCase):
         lookup.assert_called_with(86455995)
         self.assertTrue(any(x.value == 'Zugerstrasse 9, 8918 Unterlunkhofen' for x in app.subheader))
         total_label = 'Estimated real cost / month'
-        self.assertEqual(next(x.value for x in app.metric if x.label == total_label), 'Unavailable')
+        self.assertEqual(next(x.value for x in app.metric if x.label.startswith('Gross rent / month')), 'CHF 690.00')
         next(x for x in app.number_input if x.label == 'One-way commute (minutes)').set_value(30)
         next(x for x in app.number_input if x.label == 'Monthly equivalent fare (CHF)').set_value(100)
         app.run(timeout=60)

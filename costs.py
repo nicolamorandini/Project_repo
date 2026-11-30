@@ -31,7 +31,7 @@ def calculate_monthly_cost(
     office_days_monthly: commuting days; allow a monthly average.
     hourly_time_value: CHF/hour assigned to time, not a cash expense.
 
-    All inputs must be provided explicitly; missing data is not zero.
+    A missing duration (None) is allowed when time cannot affect the total.
     The calculation assumes two equal-length journeys per office day.
     Use the same journey scope for every listing (e.g. station to HB).
     Return unrounded values; round only when displaying results.
@@ -39,7 +39,6 @@ def calculate_monthly_cost(
     inputs = {
         "rent_monthly": rent_monthly,
         "pass_monthly": pass_monthly,
-        "commute_minutes_one_way": commute_minutes_one_way,
         "office_days_monthly": office_days_monthly,
         "hourly_time_value": hourly_time_value,
     }
@@ -48,8 +47,15 @@ def calculate_monthly_cost(
     if office_days_monthly > 31:
         raise ValueError("office_days_monthly cannot exceed 31")
 
-    commute_hours = 2 * commute_minutes_one_way * office_days_monthly / 60
-    time_cost = commute_hours * hourly_time_value
+    if commute_minutes_one_way is None:
+        if office_days_monthly and hourly_time_value:
+            raise ValueError("Commute minutes are required when commuting time has a cost")
+        commute_hours = None if office_days_monthly else 0.0
+        time_cost = 0.0
+    else:
+        _nonnegative("commute_minutes_one_way", commute_minutes_one_way)
+        commute_hours = 2 * commute_minutes_one_way * office_days_monthly / 60
+        time_cost = commute_hours * hourly_time_value
     cash_cost = rent_monthly + pass_monthly
     return {
         "rent_monthly": rent_monthly,

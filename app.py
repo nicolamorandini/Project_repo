@@ -116,11 +116,13 @@ else:
 if mode == 'Public transport':
     st.caption('Travel times: municipality station → Zürich HB, not door to door. '
                'Pass prices and route-zone counts come from the team CSVs; expired tariffs are excluded.')
-    ready = joined.pt_minutes.notna() & joined.transport_monthly.notna()
+    needs_time = days > 0 and hourly > 0
+    ready = joined.transport_monthly.notna() & (joined.pt_minutes.notna() | (not needs_time))
     ranked = joined.loc[ready].copy()
     results = []
     for row in ranked.itertuples():
-        cost = calculate_monthly_cost(float(row.rent_gross), float(row.transport_monthly), float(row.pt_minutes), int(days), hourly)
+        duration = float(row.pt_minutes) if pd.notna(row.pt_minutes) else None
+        cost = calculate_monthly_cost(float(row.rent_gross), float(row.transport_monthly), duration, int(days), hourly)
         cost['score'] = calculate_ranking_score(cost['total_cost_monthly'], float(row.rent_gross), float(row.fair_rent), p)
         results.append(cost)
     if results:
@@ -134,7 +136,7 @@ if mode == 'Public transport':
             cash_cost_monthly=('cash_cost_monthly', 'median'),
             total_cost_monthly=('total_cost_monthly', 'median'), score=('score', 'median'))
         st.subheader('Municipality comparison')
-        st.caption('Median monthly values among apartments with a route and a valid fare. The count shows the sample size.')
+        st.caption('Monthly medians for apartments with a valid fare. Travel time is required when it affects the total.')
         st.dataframe(town_medians.sort_values(sort_column).rename_axis('Municipality').rename(columns={
             'apartments': 'Apartments', 'rent_gross': 'Gross rent (CHF)', 'cash_cost_monthly': 'Rent + transport (CHF)',
             'total_cost_monthly': 'Total including time (CHF)', 'score': 'Fair-rent score'}).round(2))
@@ -143,12 +145,11 @@ if mode == 'Public transport':
         st.dataframe(ranked[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict',
                             'pt_minutes', 'transport_monthly', 'cash_cost_monthly', 'time_cost_monthly',
                             'total_cost_monthly', 'score', 'travel_date', 'url']].reset_index(drop=True))
-    st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} have missing route or valid tariff data.')
+    st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} lack a required fare or travel time.')
     if not ready.all():
         with st.expander('Listings excluded from public transport ranking'):
             st.dataframe(joined.loc[~ready, ['id', 'municipality', 'rent_gross', 'fair_rent', 'url']])
-        st.info('To collect route times, run the transport refresh commands in README.md. '
-                'Municipalities outside the team route CSV remain unranked.')
+        st.info('For a personal estimate, select an excluded apartment and enter its missing commute details.')
 else:
     st.subheader('Choose an apartment for your vehicle cost calculation')
     st.dataframe(filtered[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict', 'url']])
@@ -189,21 +190,26 @@ if flat.model_training_listing:
 
 if mode == 'Public transport':
     minutes, monthly = flat.pt_minutes, flat.transport_monthly
-    if pd.isna(minutes) or pd.isna(monthly):
+    if flat.municipality == 'Zürich' and pd.notna(monthly):
+        info_col.caption(f'Zürich city pass to HB (within zone 110) · CHF {monthly:,.2f}/month.')
+    if (pd.isna(minutes) and needs_time) or pd.isna(monthly):
         with preview_area.expander('Enter missing commute details'):
             st.caption('These inputs apply to the selected apartment and fare only.')
-            if pd.isna(minutes):
+            if pd.isna(minutes) and needs_time:
                 minutes = st.number_input('One-way commute (minutes)', min_value=0.0, value=None,
                                           key=f'pt_minutes_{listing_id}')
             if pd.isna(monthly):
                 monthly = st.number_input('Monthly equivalent fare (CHF)', min_value=0.0, value=None,
                                           key=f'pt_fare_{listing_id}_{fare_class}_{annual}')
-        if minutes is None or monthly is None:
-            preview_total.metric('Estimated real cost / month', 'Unavailable')
+        if monthly is None or (needs_time and minutes is None):
+            if monthly is None:
+                preview_total.metric('Gross rent / month · fare pending', f'CHF {flat.rent_gross:,.2f}')
+            else:
+                preview_total.metric('Rent + pass / month · time pending', f'CHF {flat.rent_gross + monthly:,.2f}')
             st.warning('A complete cost cannot be calculated for this apartment: its route time or valid tariff is missing.')
             st.stop()
         info_col.caption('Includes your manually entered commute details.')
-    else:
+    elif pd.notna(minutes):
         st.write(f'{flat.station} → Zürich HB: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
 else:
     # Do not invent vehicle prices or infer motorbike travel time from a car route.
@@ -228,7 +234,8 @@ else:
     st.caption('Full vehicle ownership cost is included, even with zero commuting days. Depreciation is loss of value, not a monthly bill. '
                'Do not include energy, maintenance or parking twice.')
 
-cost = calculate_monthly_cost(float(flat.rent_gross), float(monthly), float(minutes), int(days), hourly)
+duration = float(minutes) if pd.notna(minutes) else None
+cost = calculate_monthly_cost(float(flat.rent_gross), float(monthly), duration, int(days), hourly)
 preview_total.metric('Estimated real cost / month', f'CHF {cost["total_cost_monthly"]:,.2f}')
 score = calculate_ranking_score(cost['total_cost_monthly'], float(flat.rent_gross), float(flat.fair_rent), p)
 a, b, c = st.columns(3)

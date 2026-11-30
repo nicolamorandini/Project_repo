@@ -25,7 +25,7 @@ joins municipality transport data and tariff CSVs. It never reads
 
 Jan's map shows the listings matching your room, municipality and budget
 filters. For public transport, the town comparison shows the count and
-median costs of apartments with a known route and a valid fare. Sort by
+median costs of apartments with enough data to calculate the total. Sort by
 rent plus transport, total including time, or Jordi's fair-rent score.
 Select an apartment to see its monthly rent, transport cost and commuting
 time value in one chart. For bike, motorbike and car, enter the selected
@@ -46,11 +46,13 @@ are labelled; their predictions are not independent valuations. The
 notebook/model/original training CSV must be updated together. Ideally,
 the ML owner should export a preprocessing pipeline and evaluation metadata.
 
-Public transport ranking excludes listings without a matching route or
-currently valid tariff. The supplied municipality list does not cover all
-listing locations (including Zürich itself). Route matching tolerates spelling
-differences such as case and a trailing “ZH”. Neighbourhoods need a verified
-route before they can be included in transport comparisons.
+Public transport ranking requires a currently valid fare. A travel time is
+also required when office days and the hourly value of time are both positive.
+For Zürich city, the estimate assumes a trip to HB within zone 110, using the
+two-zone fare for the selected pass and class. The recorded route times cover
+only part of the region. Route matching tolerates case and a trailing “ZH”.
+[ZVV zone rules](https://www.zvv.ch/en/fahrplan-und-informationen/zonen-zonenplaene.html)
+and [NetworkPass fares](https://www.zvv.ch/en/travelcards-and-tickets/travelcards/network-pass.html).
 Travel times are station-to-HB, not apartment-to-office. Timetable dates
 are displayed. Refresh transport data as needed; listings are snapshots.
 
