@@ -1,7 +1,7 @@
 date,team_member,tool,what_it_was_used_for,files,generated_code_used
 2026-11-16,Jordi Martinez,ChatGPT,"Monthly cost functions, worked example, tests and README draft","costs.py, example.py, test_costs.py, README.md",Yes
 2026-11-16,Jordi Martinez,ChatGPT,"Bike, motorbike and car cost calculation and first demo app","transport_modes.py, app.py",Yes
-2026-11-17,Nicola Morandini,Claude,"Synthetic test listings to develop the model before the real data was available",data/test_listings.csv,Yes (test data only)
+2026-11-17,Nicola Morandini,Claude,"Fictional apartment dataset used to build and test the ML model before the real Flatfox data was available (not used in the final app)",data/test_listings.csv,Yes (fictional test data)
 2026-11-19,Paul Berkmann,ChatGPT,"Structuring the Flatfox download and cleaning notebook (date of upload)",Flatfox_protocollAPI.ipynb,Yes
 2026-11-23,Nicola Morandini,Claude,"Moving the model to the real Flatfox data: outlier filter, missing construction years, fix of a variable name bug, explanation of the results",ml_model.ipynb,Yes
 2026-11-28,Jordi Martinez,ChatGPT,"Connecting real listings, the saved model and transport data; filters, ranking and integration tests","real_data.py, app.py, test_real_data.py",Yes
