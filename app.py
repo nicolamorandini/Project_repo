@@ -7,6 +7,7 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 from requests import RequestException
+from car_fuel import car_energy_rate
 from workplace import addresses, journey
 from transport_pipeline import next_tuesday
 from listing_preview import fetch_listing_preview
@@ -66,13 +67,13 @@ if address:
     destination = st.sidebar.selectbox('Matched workplace', matches, format_func=lambda item: item[0])
 destination_name = destination[0] if destination else 'Zürich HB'
 st.caption(f'Compare real Flatfox asking rents and monthly commuting costs to {destination_name}.')
-salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=0.0)
-weekly_hours = st.sidebar.number_input('Weekly working hours', min_value=1.0, value=40.0)
+salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=0.0, step=5000.0)
+weekly_hours = st.sidebar.number_input('Weekly working hours', min_value=1.0, value=40.0, step=1.0)
 fraction = st.sidebar.slider('Fraction of hourly pay assigned to travel time', 0.0, 1.0, 1.0, 0.1)
 days = st.sidebar.number_input('Office days per month', min_value=0, max_value=31, value=20)
 hourly = salary_to_hourly_value(salary, weekly_hours, fraction)
 st.sidebar.caption(f'Time value: CHF {hourly:.2f}/hour. Enter your salary to include time costs.')
-budget = st.sidebar.number_input('Maximum gross monthly rent (CHF)', min_value=0.0, value=float(listings.rent_gross.max()))
+budget = st.sidebar.number_input('Maximum gross monthly rent (CHF)', min_value=0.0, value=float(listings.rent_gross.max()), step=100.0)
 rooms = st.sidebar.number_input('Rooms', min_value=0.0, value=0.0, step=0.5)
 room_match = st.sidebar.radio('Room preference', ['At least', 'Exactly'], horizontal=True)
 mode = st.sidebar.selectbox('Transport mode', ['Public transport', 'Bike', 'Motorbike', 'Car'])
@@ -197,7 +198,7 @@ if mode == 'Public transport':
                             'pt_minutes', 'transport_monthly', 'cash_cost_monthly', 'time_cost_monthly',
                             'total_cost_monthly', 'score', 'travel_date', 'url']].reset_index(drop=True))
     if destination:
-        st.caption(f'{len(ranked)} of {len(joined)} matching apartments have a priced route to this workplace. '
+        st.caption(f'{int(joined.transport_monthly.notna().sum())} priced routes among {int(joined.id.isin(routes).sum())} retrieved workplace journeys. '
                    'Choose another map pin or apartment to check its journey.')
     else:
         st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} lack a required fare or travel time.')
@@ -261,7 +262,11 @@ if mode == 'Public transport':
                 preview_total.metric('Gross rent / month · fare pending', f'CHF {flat.rent_gross:,.2f}')
             else:
                 preview_total.metric('Rent + pass / month · time pending', f'CHF {flat.rent_gross + monthly:,.2f}')
-            st.warning('A complete cost cannot be calculated for this apartment: its route time or valid tariff is missing.')
+            if destination and pd.notna(flat.pt_minutes) and pd.isna(flat.transport_monthly):
+                st.warning(f'Timetable found: {flat.pt_minutes:g} minutes one way. A ZVV pass price could not be '
+                           'matched to this itinerary. Enter the monthly fare under “Enter missing commute details”.')
+            else:
+                st.warning('A complete cost cannot be calculated for this apartment: its route time or valid tariff is missing.')
             st.stop()
         info_col.caption('Includes your manually entered commute details.')
     elif pd.notna(minutes):
@@ -280,10 +285,32 @@ else:
         st.caption('Stored routes, where available, are from the municipality station to Zürich HB.')
     distance = st.number_input('One-way route distance (km)', min_value=0.0, value=float(km) if pd.notna(km) else None, key=key+'km')
     minutes = st.number_input('One-way route time (minutes)', min_value=0.0, value=float(time) if pd.notna(time) else None, key=key+'time')
-    energy = st.number_input('Energy/fuel cost per km (CHF; enter 0 for a regular bike)', min_value=0.0, value=None, key=mode+'energy')
-    maintenance = st.number_input('Maintenance per km (CHF)', min_value=0.0, value=None, key=mode+'maintenance')
-    ownership = st.number_input('Annual insurance, vehicle taxes and depreciation (CHF)', min_value=0.0, value=None, key=mode+'ownership')
-    parking = st.number_input('Monthly parking cost (CHF)', min_value=0.0, value=None, key=mode+'parking')
+    if mode == 'Car':
+        energy = car_energy_rate()
+        if distance is not None and energy is not None:
+            fuel_only = calculate_transport_cost('car', distance, int(days), energy)
+            st.metric('Monthly driving energy cost', f"CHF {fuel_only['energy_monthly']:,.2f}")
+            st.caption(f"{fuel_only['monthly_km']:,.1f} km/month including the return journey.")
+    else:
+        energy = st.number_input('Energy/fuel cost per km (CHF; enter 0 for a regular bike)', min_value=0.0, value=None, key=mode+'energy')
+    if mode == 'Car':
+        with st.expander('Car ownership estimates · edit your costs'):
+            st.caption('Swiss reference case: Peugeot 208, CHF 27,100 list price. These editable benchmarks apply to every car. '
+                       '[Allianz Switzerland, 2022 example and cost guide](https://www.allianz.ch/de/privatkunden/ratgeber/mobilitaet/unterhaltskosten-auto.html)')
+            maintenance = st.number_input('Service and repairs per km (CHF)', min_value=0.0, value=0.08,
+                                          help='Midpoint of CHF 600–1,000 per 10,000 km.')
+            insurance = st.number_input('Annual insurance premium (CHF)', min_value=0.0, value=1010.50,
+                                        help='Reference midpoints for liability plus comprehensive cover. Use your policy premium if known.')
+            tax = st.number_input('Annual vehicle tax (CHF)', min_value=0.0, value=199.0)
+            depreciation = st.number_input('Annual depreciation (CHF)', min_value=0.0, value=2710.0,
+                                           help='Estimated yearly loss of resale value. Default assumes 10% of CHF 27,100.')
+            parking = st.number_input('Monthly parking cost (CHF)', min_value=0.0, value=0.0,
+                                      help='Assumes free parking until you enter a monthly charge.')
+        ownership = insurance + tax + depreciation
+    else:
+        maintenance = st.number_input('Maintenance per km (CHF)', min_value=0.0, value=None, key=mode+'maintenance')
+        ownership = st.number_input('Annual insurance, vehicle taxes and depreciation (CHF)', min_value=0.0, value=None, key=mode+'ownership')
+        parking = st.number_input('Monthly parking cost (CHF)', min_value=0.0, value=None, key=mode+'parking')
     if any(value is None for value in [distance, minutes, energy, maintenance, ownership, parking]):
         preview_total.metric('Estimated real cost / month', 'Awaiting vehicle inputs')
         st.info('Complete all vehicle inputs, using 0 where a cost does not apply.')

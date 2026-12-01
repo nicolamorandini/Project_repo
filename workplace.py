@@ -41,7 +41,16 @@ def stop_zones():
 
 
 def stop_key(name):
-    return re.sub(r'\s*/\s*', '/', name.strip().casefold())
+    key = re.sub(r'\s*([,/])\s*', r'\1', name.strip().casefold())
+    # Timetable and ZVV use different word orders for Zürich station stops.
+    match = re.fullmatch(r'zürich ([^,]+),(?:bahnhof|bhf\.?)(/.*)?', key)
+    if match:
+        district, suffix = match.groups()
+        if district == 'wollishofen' and suffix == '/staubst':
+            return 'zürich,bhf. wollishofen/staubstr.'
+        if not suffix:
+            return f'zürich,bahnhof {district}'
+    return key
 
 
 def fare_level(sections):
@@ -80,7 +89,8 @@ def journey(origin, destination, mode, travel_date):
         minutes = (trip['to']['arrivalTimestamp'] - trip['from']['departureTimestamp']) / 60
         if minutes < 0:
             raise ValueError('Invalid timetable duration.')
-        return minutes, None, fare_level(trip['sections'])
+        level = fare_level(trip['sections'])
+        return minutes, None, level
     profile = 'bike' if mode == 'Bike' else 'car'
     points = ';'.join(f'{lon},{lat}' for lat, lon in (origin, destination))
     url = f'https://routing.openstreetmap.de/routed-{profile}/route/v1/driving/{points}'

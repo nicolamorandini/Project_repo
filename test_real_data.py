@@ -82,6 +82,11 @@ class IntegrationTests(unittest.TestCase):
         mode.select('Car').run(timeout=60)
         self.assertEqual(len(app.exception), 0, str(app.exception))
         self.assertTrue(any('Complete all vehicle inputs' in x.value for x in app.info))
+        next(x for x in app.selectbox if x.label == 'Car model and engine').select(
+            'Volkswagen Golf Life 1.5 TSI 85 kW, manual (2024)').run(timeout=60)
+        next(x for x in app.number_input if x.label == 'One-way route distance (km)').set_value(15).run(timeout=60)
+        fuel = next(x for x in app.metric if x.label == 'Monthly driving energy cost')
+        self.assertEqual(fuel.value, 'CHF 59.72')
         for control in app.number_input:
             if control.value is None:
                 control.set_value(0.0)
