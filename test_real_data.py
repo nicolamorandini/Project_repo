@@ -58,21 +58,31 @@ class IntegrationTests(unittest.TestCase):
             self.assertTrue(app.get('deck_gl_json_chart'))
             self.assertTrue(app.get('vega_lite_chart'))
 
+            # Zürich city apartments get a travel time estimated from their distance to HB.
             app.multiselect[0].set_value(['Zürich']).run(timeout=60)
             self.assertFalse(app.exception)
             self.assertTrue(app.get('deck_gl_json_chart'))
-            self.assertFalse(app.get('vega_lite_chart'))
-            self.assertTrue(any('route time or valid tariff is missing' in x.value for x in app.warning))
+            ranked = app.dataframe[1].value.set_index('id')
+            self.assertTrue((ranked.time_source == 'Estimate (distance to HB)').all())
+            self.assertEqual(ranked.at[85596108, 'pt_minutes'], 28)
             app.selectbox(key='apartment_choice').select(85596108).run(timeout=60)
+            self.assertTrue(app.get('vega_lite_chart'))
+            # 4490 rent + 88 fare + 2 × 28 min × 20 days / 60 × CHF 40/hour.
+            total = next(x for x in app.metric if x.label == 'Estimated real cost / month')
+            self.assertEqual(total.value, 'CHF 5,324.67')
+
+            # A listing labelled Zürich but far outside the city gets no estimate.
+            app.selectbox(key='apartment_choice').select(86444895).run(timeout=60)
+            self.assertTrue(any('route time or valid tariff is missing' in x.value for x in app.warning))
             subtotal = next(x for x in app.metric if x.label.startswith('Rent + pass / month'))
-            self.assertEqual(subtotal.value, 'CHF 4,578.00')
+            self.assertEqual(subtotal.value, 'CHF 2,638.00')
             next(x for x in app.number_input if x.label.startswith('Annual salary')).set_value(0).run(timeout=60)
             self.assertFalse(app.exception)
             total = next(x for x in app.metric if x.label == 'Estimated real cost / month')
-            self.assertEqual(total.value, 'CHF 4,578.00')
+            self.assertEqual(total.value, 'CHF 2,638.00')
             ranked = app.dataframe[1].value.set_index('id')
-            self.assertEqual(ranked.at[85596108, 'total_cost_monthly'], 4578)
-            self.assertTrue(pd.isna(ranked.at[85596108, 'pt_minutes']))
+            self.assertEqual(ranked.at[86444895, 'total_cost_monthly'], 2638)
+            self.assertTrue(pd.isna(ranked.at[86444895, 'pt_minutes']))
 
     def test_streamlit_renders_and_vehicle_missing_input_is_explicit(self):
         from streamlit.testing.v1 import AppTest
@@ -103,6 +113,8 @@ class IntegrationTests(unittest.TestCase):
             (15, None, 2) if dest[1] == 8.5 else (40, None, 4))
         with patch('transport_pipeline.next_tuesday', return_value='2026-12-01'):
             app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+            # Compare fares only: no time value.
+            next(x for x in app.number_input if x.label.startswith('Annual salary')).set_value(0).run(timeout=60)
             app.selectbox(key='apartment_choice').select(86103282).run(timeout=60)
             for workplace, expected in [('Office A', 'CHF 4,258.00'), ('Office B', 'CHF 4,341.00')]:
                 app.text_input[0].set_value(workplace).run(timeout=60)
