@@ -273,9 +273,10 @@ and test_costs.py, preparing this README, and guiding testing and GitHub use.
 Jordi ran the cost example and all nine tests locally, and uploaded
 the cost files to the shared repository.
 
-AI assistance is acknowledged in the generated Python files.
-The shared project tracker contains the contribution matrix and AI log,
-which the team updates as work progresses.
+AI assistance is acknowledged in the generated Python files and listed
+in AI_LOG.csv (date, team member, tool, purpose and files). Each team member
+adds their own entries. The shared project tracker contains the contribution
+matrix.
 
 ### Workplace journeys
 
