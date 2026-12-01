@@ -11,7 +11,7 @@ from car_fuel import car_energy_rate
 from workplace import addresses, journey
 from transport_pipeline import next_tuesday
 from listing_preview import fetch_listing_preview
-from real_data import load_listings, predict_rents, load_transport, valid_pass_prices
+from real_data import load_listings, predict_rents, load_transport, valid_pass_prices, estimate_zurich_pt_minutes
 from costs import calculate_monthly_cost, calculate_ranking_score, salary_to_hourly_value
 from transport_modes import calculate_transport_cost
 
@@ -24,10 +24,17 @@ def listing_data():
     return predict_rents(load_listings())
 
 
+# Flatfox place names that belong to a town in the route table.
+PLACE_ALIASES = {'zurich': 'zürich', 'zürich-seebach': 'zürich', 'wipkingen, zurich': 'zürich',
+                 'glattpark (opfikon)': 'opfikon', 'glattpark opfikon': 'opfikon',
+                 'regensdorf / watt': 'regensdorf'}
+
+
 def municipality_key(names):
     """Normalize spelling for lookup against the team's route table."""
-    return (names.str.strip().str.casefold().str.replace(r'\s+zh$', '', regex=True)
-            .str.replace('–', '-', regex=False).str.replace('zuerich', 'zürich', regex=False))
+    key = (names.str.strip().str.casefold().str.replace(r'\s+zh$', '', regex=True)
+           .str.replace('–', '-', regex=False).str.replace('zuerich', 'zürich', regex=False))
+    return key.replace(PLACE_ALIASES)
 
 
 def select_map_pin():
@@ -42,6 +49,34 @@ def select_map_pin():
 
 def clear_pin():
     st.session_state.pop('pin_id', None)
+
+
+# Column names shown in the apartment tables (None = hide the column)
+money = st.column_config.NumberColumn
+RANKING_COLUMNS = {
+    'id': None,
+    'travel_date': None,
+    'municipality': 'Municipality',
+    'rooms': 'Rooms',
+    'surface_m2': 'Area (m²)',
+    'rent_gross': money('Rent (CHF)', format='%.0f'),
+    'fair_rent': money('Fair rent (CHF)', format='%.0f'),
+    'verdict': 'Verdict',
+    'pt_minutes': money('Travel time (min)', format='%.0f'),
+    'transport_monthly': money('Transport (CHF)', format='%.0f'),
+    'cash_cost_monthly': money('Rent + transport (CHF)', format='%.0f'),
+    'time_cost_monthly': money('Time value (CHF)', format='%.0f'),
+    'total_cost_monthly': money('Total (CHF)', format='%.0f'),
+    'score': money('Score', format='%.0f'),
+    'time_source': 'Travel time from',
+    'url': st.column_config.LinkColumn('Listing', display_text='Open on Flatfox'),
+}
+TOWN_COLUMNS = {
+    'Gross rent (CHF)': money(format='%.0f'),
+    'Rent + transport (CHF)': money(format='%.0f'),
+    'Total including time (CHF)': money(format='%.0f'),
+    'Fair-rent score': money(format='%.0f'),
+}
 
 
 try:
@@ -67,14 +102,14 @@ if address:
     destination = st.sidebar.selectbox('Matched workplace', matches, format_func=lambda item: item[0])
 destination_name = destination[0] if destination else 'Zürich HB'
 st.caption(f'Compare real Flatfox asking rents and monthly commuting costs to {destination_name}.')
-salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=0.0, step=5000.0)
+salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=85000.0, step=5000.0)
 weekly_hours = st.sidebar.number_input('Weekly working hours', min_value=1.0, value=40.0, step=1.0)
 fraction = st.sidebar.slider('Fraction of hourly pay assigned to travel time', 0.0, 1.0, 1.0, 0.1)
 days = st.sidebar.number_input('Office days per month', min_value=0, max_value=31, value=20)
 hourly = salary_to_hourly_value(salary, weekly_hours, fraction)
 st.sidebar.caption(f'Time value: CHF {hourly:.2f}/hour. Enter your salary to include time costs.')
 budget = st.sidebar.number_input('Maximum gross monthly rent (CHF)', min_value=0.0, value=float(listings.rent_gross.max()), step=100.0)
-rooms = st.sidebar.number_input('Rooms', min_value=0.0, value=0.0, step=0.5)
+rooms = st.sidebar.number_input('Rooms (0 = any)', min_value=0.0, value=0.0, step=0.5)
 room_match = st.sidebar.radio('Room preference', ['At least', 'Exactly'], horizontal=True)
 mode = st.sidebar.selectbox('Transport mode', ['Public transport', 'Bike', 'Motorbike', 'Car'])
 fare_class, annual = 2, False
@@ -138,6 +173,13 @@ if destination:
                'Road routes: OSRM / © OpenStreetMap contributors.')
 else:
     joined = filtered.merge(transport, on='municipality', how='left', validate='many_to_one')
+    joined['time_source'] = 'Timetable'
+    joined.loc[joined.pt_minutes.isna(), 'time_source'] = 'Missing'
+    # Zürich city has no station route, so we estimate the time from the distance to HB
+    in_zurich = (joined.municipality == 'Zürich') & joined.pt_minutes.isna()
+    joined.loc[in_zurich, 'pt_minutes'] = estimate_zurich_pt_minutes(joined.loc[in_zurich, 'lat'],
+                                                                     joined.loc[in_zurich, 'lon'])
+    joined.loc[in_zurich & joined.pt_minutes.notna(), 'time_source'] = 'Estimate (distance to HB)'
 
 st.subheader('Apartment locations')
 map_col, preview_area = st.columns([1.7, 1], gap='medium')
@@ -191,12 +233,16 @@ if mode == 'Public transport':
         st.caption('Monthly medians for apartments with a valid fare. Travel time is required when it affects the total.')
         st.dataframe(town_medians.sort_values(sort_column).rename_axis('Municipality').rename(columns={
             'apartments': 'Apartments', 'rent_gross': 'Gross rent (CHF)', 'cash_cost_monthly': 'Rent + transport (CHF)',
-            'total_cost_monthly': 'Total including time (CHF)', 'score': 'Fair-rent score'}).round(2))
+            'total_cost_monthly': 'Total including time (CHF)', 'score': 'Fair-rent score'}).round(2),
+            column_config=TOWN_COLUMNS)
         st.subheader('Ranked apartments')
         st.caption(f'Sorted by {rank_by.lower()}, lowest first.')
+        if 'time_source' not in ranked:
+            ranked['time_source'] = 'Timetable'
         st.dataframe(ranked[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict',
                             'pt_minutes', 'transport_monthly', 'cash_cost_monthly', 'time_cost_monthly',
-                            'total_cost_monthly', 'score', 'travel_date', 'url']].reset_index(drop=True))
+                            'total_cost_monthly', 'score', 'time_source', 'travel_date', 'url']].reset_index(drop=True),
+                     column_config=RANKING_COLUMNS, hide_index=True)
     if destination:
         st.caption(f'{int(joined.transport_monthly.notna().sum())} priced routes among {int(joined.id.isin(routes).sum())} retrieved workplace journeys. '
                    'Choose another map pin or apartment to check its journey.')
@@ -204,11 +250,13 @@ if mode == 'Public transport':
         st.caption(f'{len(ranked)} apartments can be ranked; {len(joined) - len(ranked)} lack a required fare or travel time.')
     if not destination and not ready.all():
         with st.expander('Listings excluded from public transport ranking'):
-            st.dataframe(joined.loc[~ready, ['id', 'municipality', 'rent_gross', 'fair_rent', 'url']])
+            st.dataframe(joined.loc[~ready, ['id', 'municipality', 'rent_gross', 'fair_rent', 'url']],
+                         column_config=RANKING_COLUMNS, hide_index=True)
         st.info('For a personal estimate, select an excluded apartment and enter its missing commute details.')
 else:
     st.subheader('Choose an apartment for your vehicle cost calculation')
-    st.dataframe(filtered[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict', 'url']])
+    st.dataframe(filtered[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict', 'url']],
+                 column_config=RANKING_COLUMNS, hide_index=True)
 
 detail_order = list(ranked.id) + list(filtered.loc[~filtered.id.isin(ranked.id), 'id']) if mode == 'Public transport' else list(filtered.id)
 options = filtered.set_index('id').loc[detail_order]
@@ -270,8 +318,12 @@ if mode == 'Public transport':
             st.stop()
         info_col.caption('Includes your manually entered commute details.')
     elif pd.notna(minutes):
-        start = 'Apartment' if destination else flat.station
-        st.write(f'{start} → {destination_name}: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
+        if not destination and flat.get('time_source') == 'Estimate (distance to HB)':
+            st.write(f'Apartment → {destination_name}: about {minutes:g} minutes one way by tram/bus. '
+                     'Estimated from the distance to HB, not from a timetable.')
+        else:
+            start = 'Apartment' if destination else flat.station
+            st.write(f'{start} → {destination_name}: {minutes:g} minutes one way. Timetable date: {flat.travel_date}.')
 else:
     # Do not invent vehicle prices or infer motorbike travel time from a car route.
     prefix = mode.lower() if destination or mode != 'Motorbike' else None
@@ -335,6 +387,6 @@ breakdown = pd.DataFrame({
     'Component': ['Gross rent', 'Transport', 'Commuting time value'],
     'CHF per month': [cost['rent_monthly'], cost['transport_cost_monthly'], cost['time_cost_monthly']]
 })
-st.bar_chart(breakdown, x='Component', y='CHF per month', sort=False)
+st.bar_chart(breakdown, x='Component', y='CHF per month', sort=False, horizontal=True)
 st.caption('Score = total cost + p × (actual gross rent − predicted gross rent). Lower is better; the score is not an expense. '
            'Vehicle totals can include depreciation.')

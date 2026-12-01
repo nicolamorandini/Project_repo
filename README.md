@@ -50,7 +50,16 @@ Public transport ranking requires a currently valid fare. A travel time is
 also required when office days and the hourly value of time are both positive.
 For Zürich city, the estimate assumes a trip to HB within zone 110, using the
 two-zone fare for the selected pass and class. The recorded route times cover
-only part of the region. Route matching tolerates case and a trailing “ZH”.
+only part of the region. Route matching tolerates case and a trailing “ZH”,
+and maps a few Flatfox place names to their town (for example “Glattpark
+(Opfikon)” to Opfikon and “Zürich-Seebach” to Zürich).
+
+Zürich city has no recorded station route, so each Zürich apartment gets an
+estimated travel time to HB: 5 minutes to reach the stop and wait, plus the
+straight-line distance × 1.3 at an average tram/bus speed of 18 km/h. The
+app labels these times “Estimate (distance to HB)”. Listings labelled Zürich
+but more than 8 km from HB get no estimate. Real timetable times for Zürich
+should replace this estimate when they are collected.
 [ZVV zone rules](https://www.zvv.ch/en/fahrplan-und-informationen/zonen-zonenplaene.html)
 and [NetworkPass fares](https://www.zvv.ch/en/travelcards-and-tickets/travelcards/network-pass.html).
 Travel times are station-to-HB, not apartment-to-office. Timetable dates

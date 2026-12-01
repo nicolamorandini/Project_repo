@@ -74,6 +74,22 @@ def valid_pass_prices(base=BASE, fare_class=2, annual=False, today=None):
     return prices
 
 
+# Zürich city is not in transport.db, so we estimate the trip from the
+# apartment to Zürich HB: 5 minutes to walk to the stop and wait, then the
+# straight-line distance x 1.3 (streets are not straight) at 18 km/h
+# (average tram/bus speed). Listings more than 8 km away get no estimate.
+ZURICH_HB = (47.3779, 8.5403)
+
+
+def estimate_zurich_pt_minutes(lat, lon):
+    """Estimated one-way public transport minutes from a Zürich apartment to HB."""
+    km_north = (np.asarray(lat, dtype=float) - ZURICH_HB[0]) * 111.2
+    km_east = (np.asarray(lon, dtype=float) - ZURICH_HB[1]) * 75.2
+    distance = np.sqrt(km_north ** 2 + km_east ** 2)
+    minutes = np.round(5 + distance * 1.3 / 18 * 60)
+    return np.where(distance <= 8, minutes, np.nan)
+
+
 def load_transport(base=BASE, fare_class=2, annual=False, today=None):
     """Join the team's route-zone CSV and valid tariff rows; preserve missing times."""
     places = pd.read_csv(base / 'municipalities.csv')
