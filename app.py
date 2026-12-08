@@ -3,6 +3,7 @@
 AI assistance: ChatGPT, 2026-11-28 and 2026-11-30. Adapted Jan's map,
 municipality comparison, filters and cost chart to Jordi's real-data app.
 """
+import altair as alt
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
@@ -119,7 +120,9 @@ if mode == 'Public transport':
     sort_columns = {'Fair-rent score': 'score', 'Total including time': 'total_cost_monthly',
                     'Rent + transport': 'cash_cost_monthly'}
     rank_by = st.sidebar.selectbox('Rank by', list(sort_columns))
-p = st.sidebar.slider('Fair-rent ranking weight p', 0.0, 1.0, 0.0, 0.1)
+p = st.sidebar.slider('Fair-rent ranking weight p', 0.0, 1.0, 0.5, 0.1,
+                      help='How much the ML model counts in the "Fair-rent score" ranking. '
+                           '0 = ignore the model; higher = move apartments the model sees as underpriced up.')
 if not destination:
     try:
         transport = load_transport(fare_class=fare_class, annual=annual)
@@ -141,6 +144,28 @@ if filtered.empty:
 st.caption(f'{len(filtered)} matching listings. Asking rents are snapshots; check availability on Flatfox.')
 st.info(f'Fair rent is a model estimate. Held-out mean absolute error: CHF {metadata["mae"]:.0f}/month. '
         'Some displayed listings were used to train the model, so their estimates are not independent valuations.')
+def bars(data, label, value):
+    """Horizontal bar chart starting at 0. Not zoomable, so scrolling the page cannot hide bars."""
+    chart = alt.Chart(data).mark_bar().encode(
+        x=alt.X(value, type='quantitative', scale=alt.Scale(zero=True)),
+        y=alt.Y(label, type='nominal', sort=None, title=None))
+    st.altair_chart(chart, width='stretch')
+
+
+# Explain the machine learning part: what the model uses and how good it is.
+FEATURE_NAMES = {'surface_m2': 'Living area', 'lon': 'Location (east-west)', 'lat': 'Location (north-south)',
+                 'year_built': 'Year built', 'rooms': 'Rooms', 'year_missing': 'Year built unknown'}
+with st.expander('How the fair-rent model works'):
+    st.write('A Random Forest, trained on our Flatfox listings, predicts the rent per m² from the living area, '
+             'rooms, year built and location. Multiplied by the area, this gives the "fair rent". '
+             'If an asking rent is more than the model error below the fair rent, we call it underpriced; '
+             'more than the error above, overpriced.')
+    m1, m2 = st.columns(2)
+    m1.metric('Model error (MAE)', f'CHF {metadata["mae"]:.0f}/month')
+    m2.metric('Baseline error (town average per m²)', f'CHF {metadata["baseline_mae"]:.0f}/month')
+    importance = metadata['importance'].rename(index=FEATURE_NAMES)
+    st.caption('What the model relies on most (feature importance):')
+    bars(importance.rename('Importance').rename_axis('Feature').reset_index(), 'Feature', 'Importance')
 route_scope = 'HB'
 if destination:
     travel_date = next_tuesday()
@@ -283,12 +308,20 @@ with info_col:
     if not (preview or {}).get('address'):
         info_col.caption('Street address unavailable from Flatfox.')
     info_col.write(f'{flat.rooms:g} rooms · {flat.surface_m2:g} m² · Gross rent CHF {flat.rent_gross:,.0f}/month')
+    # Model verdict next to the real cost: red when the rent is above the fair rent.
+    info_col.metric(f'Model fair rent · {flat.verdict}', f'CHF {flat.fair_rent:,.0f}',
+                    delta=f'{flat.rent_gross - flat.fair_rent:+,.0f} CHF asking rent vs model',
+                    delta_color='inverse')
     preview_total = info_col.empty()
     info_col.caption('Monthly gross rent + transport + the value you assign to commuting time.')
     info_col.link_button('View listing on Flatfox', flat.url)
 
 st.subheader('Apartment details and cost breakdown')
-st.write(f'Gross rent: **CHF {flat.rent_gross:,.0f}** · Model fair rent: **CHF {flat.fair_rent:,.0f}** · {flat.verdict}')
+r1, r2, r3 = st.columns(3)
+r1.metric('Gross rent', f'CHF {flat.rent_gross:,.0f}')
+r2.metric('Model fair rent', f'CHF {flat.fair_rent:,.0f}')
+r3.metric('Model verdict', flat.verdict, delta=f'{flat.rent_gross - flat.fair_rent:+,.0f} CHF vs model',
+          delta_color='inverse')
 if flat.model_training_listing:
     st.caption('This listing was in the model training set.')
 
@@ -387,6 +420,6 @@ breakdown = pd.DataFrame({
     'Component': ['Gross rent', 'Transport', 'Commuting time value'],
     'CHF per month': [cost['rent_monthly'], cost['transport_cost_monthly'], cost['time_cost_monthly']]
 })
-st.bar_chart(breakdown, x='Component', y='CHF per month', sort=False, horizontal=True)
+bars(breakdown, 'Component', 'CHF per month')
 st.caption('Score = total cost + p × (actual gross rent − predicted gross rent). Lower is better; the score is not an expense. '
            'Vehicle totals can include depreciation.')

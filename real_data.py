@@ -56,12 +56,19 @@ def predict_rents(listings, base=BASE):
         raise ValueError('Model features differ from the ML notebook; update the adapter.')
     test_predictions = model.predict(model_features(test, median)) * test.surface_m2
     mae = float(mean_absolute_error(test.rent_gross, test_predictions))
+    # Same baseline as the notebook: average CHF/m² of the municipality in the training set
+    # (overall average for towns not in the training set), times the living area.
+    m2_price = train.rent_gross / train.surface_m2
+    town_m2 = test.municipality.map(m2_price.groupby(train.municipality).mean()).fillna(m2_price.mean())
+    baseline_mae = float(mean_absolute_error(test.rent_gross, town_m2 * test.surface_m2))
+    importance = pd.Series(model.feature_importances_, index=FEATURES).sort_values(ascending=False)
     result = listings.copy()
     result['fair_rent'] = model.predict(model_features(result, median)) * result.surface_m2
     result['model_training_listing'] = result.id.isin(train.id)
     gap = result.rent_gross - result.fair_rent
     result['verdict'] = np.select([gap < -mae, gap > mae], ['Underpriced', 'Overpriced'], default='Within model error')
-    return result, {'year_median': float(median), 'mae': mae, 'test_count': len(test)}
+    return result, {'year_median': float(median), 'mae': mae, 'test_count': len(test),
+                    'baseline_mae': baseline_mae, 'importance': importance}
 
 
 def valid_pass_prices(base=BASE, fare_class=2, annual=False, today=None):
