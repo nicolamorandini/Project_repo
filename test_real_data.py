@@ -104,6 +104,18 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(app.exception), 0, str(app.exception))
         self.assertTrue(any(x.label == 'Total including time' for x in app.metric))
 
+    @patch('workplace.journey', return_value=(35.0, 10.0, None))
+    def test_bike_route_to_hb_is_filled_in_automatically(self, journey):
+        from streamlit.testing.v1 import AppTest
+        app = AppTest.from_file(str(BASE / 'app.py')).run(timeout=60)
+        next(x for x in app.selectbox if x.label == 'Transport mode').select('Bike').run(timeout=60)
+        self.assertFalse(app.exception)
+        values = {x.label: x.value for x in app.number_input}
+        self.assertEqual(values['One-way route distance (km)'], 10.0)
+        self.assertEqual(values['One-way route time (minutes)'], 35.0)
+        # The route ends at Zürich HB and starts at the selected apartment.
+        self.assertEqual(journey.call_args.args[1], (47.3779, 8.5403))
+
     @patch('workplace.journey')
     @patch('workplace.addresses')
     def test_workplace_changes_replace_the_previous_routes_and_fares(self, addresses, journey):

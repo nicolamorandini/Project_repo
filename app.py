@@ -12,7 +12,8 @@ from car_fuel import car_energy_rate
 from workplace import addresses, journey
 from transport_pipeline import next_tuesday
 from listing_preview import fetch_listing_preview
-from real_data import load_listings, predict_rents, load_transport, valid_pass_prices, estimate_zurich_pt_minutes
+from real_data import (load_listings, predict_rents, load_transport, valid_pass_prices,
+                       estimate_zurich_pt_minutes, ZURICH_HB)
 from costs import calculate_monthly_cost, calculate_ranking_score, salary_to_hourly_value
 from transport_modes import calculate_transport_cost
 
@@ -29,6 +30,13 @@ def listing_data():
 PLACE_ALIASES = {'zurich': 'zürich', 'zürich-seebach': 'zürich', 'wipkingen, zurich': 'zürich',
                  'glattpark (opfikon)': 'opfikon', 'glattpark opfikon': 'opfikon',
                  'regensdorf / watt': 'regensdorf'}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def road_route_to_hb(lat, lon, mode):
+    """One-way road route from an apartment to Zürich HB: (minutes, km). Motorbike uses the car profile."""
+    minutes, km, _ = journey((lat, lon), ZURICH_HB, mode, None)
+    return minutes, km
 
 
 def municipality_key(names):
@@ -366,8 +374,17 @@ else:
     if destination:
         st.caption(f'Apartment → {destination_name}. Distance and time follow the selected road route. '
                    + ('Motorbike estimates use the car road profile.' if mode == 'Motorbike' else ''))
+    elif pd.isna(km) or pd.isna(time):
+        # No stored route for this apartment: ask the OpenStreetMap router (OSRM, no API key needed).
+        try:
+            time, km = road_route_to_hb(float(flat.lat), float(flat.lon), mode)
+            st.caption('Apartment → Zürich HB by road, calculated automatically. You can change the values. '
+                       + ('Motorbike uses the car road profile. ' if mode == 'Motorbike' else '')
+                       + 'Road routes: OSRM / © OpenStreetMap contributors.')
+        except (RequestException, ValueError, TypeError, KeyError, IndexError):
+            st.caption('The road route to Zürich HB could not be calculated. Enter distance and time below.')
     else:
-        st.caption('Stored routes, where available, are from the municipality station to Zürich HB.')
+        st.caption('Stored routes are from the municipality station to Zürich HB.')
     distance = st.number_input('One-way route distance (km)', min_value=0.0, value=float(km) if pd.notna(km) else None, key=key+'km')
     minutes = st.number_input('One-way route time (minutes)', min_value=0.0, value=float(time) if pd.notna(time) else None, key=key+'time')
     if mode == 'Car':
