@@ -1,4 +1,7 @@
-"""Ermittle Pendelzeiten und ZVV-Abopreise für die 1. und 2. Klasse."""
+"""Ermittle Pendelzeiten und ZVV-Abopreise für die 1. und 2. Klasse.
+
+Jan-Nicklas Bentz, with coding assistance from ChatGPT (2026-11-15, 2026-11-25). Details in AI_LOG.csv.
+"""
 
 import csv  # Liest CSV-Tabellen wie municipalities.csv.
 import sqlite3  # Erstellt und bearbeitet eine SQLite-Datenbank.

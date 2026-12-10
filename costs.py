@@ -1,8 +1,7 @@
 """Monthly housing/commuting costs and a separate fair-rent ranking score.
 
-AI assistance: ChatGPT generated this initial draft and tests on 2026-11-16
-from the project tracker and tutor email supplied by Jordi Martinez.
-Human review and integration are pending; see AI_LOG.csv.
+Jordi Martinez, with coding assistance from ChatGPT (2026-11-16) for this file and test_costs.py.
+Details in AI_LOG.csv.
 """
 
 from math import isfinite
@@ -36,6 +35,7 @@ def calculate_monthly_cost(
     Use the same journey scope for every listing (e.g. station to HB).
     Return unrounded values; round only when displaying results.
     """
+    # Validate all required numeric inputs before computing costs.
     inputs = {
         "rent_monthly": rent_monthly,
         "pass_monthly": pass_monthly,
@@ -47,6 +47,7 @@ def calculate_monthly_cost(
     if office_days_monthly > 31:
         raise ValueError("office_days_monthly cannot exceed 31")
 
+    # Missing commute duration is only acceptable when time cost is guaranteed to be zero.
     if commute_minutes_one_way is None:
         if office_days_monthly and hourly_time_value:
             raise ValueError("Commute minutes are required when commuting time has a cost")
@@ -54,8 +55,10 @@ def calculate_monthly_cost(
         time_cost = 0.0
     else:
         _nonnegative("commute_minutes_one_way", commute_minutes_one_way)
+        # Round trip (factor 2) across all monthly office days, converted from minutes to hours.
         commute_hours = 2 * commute_minutes_one_way * office_days_monthly / 60
         time_cost = commute_hours * hourly_time_value
+    # Separate actual monthly cash spending from the opportunity cost of travel time.
     cash_cost = rent_monthly + pass_monthly
     return {
         "rent_monthly": rent_monthly,
@@ -106,4 +109,5 @@ def calculate_ranking_score(total_cost_monthly, actual_rent_monthly,
     if p == 0:
         return total_cost_monthly
     _nonnegative("fair_rent_monthly", fair_rent_monthly)
+    # Overpriced flats (actual > fair) receive a positive penalty; underpriced flats receive a discount.
     return total_cost_monthly + p * (actual_rent_monthly - fair_rent_monthly)
