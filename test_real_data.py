@@ -1,4 +1,8 @@
-"""Integration checks. AI assistance: ChatGPT, 2026-11-28 and 2026-11-30."""
+"""Integration checks for real listings, ML predictions, transport joins and Streamlit UI.
+
+Developed by the team with coding assistance from ChatGPT (2026-11-28, 2026-11-30) and Claude (2026-12-01, 2026-12-10).
+Details per change in AI_LOG.csv.
+"""
 import unittest
 from functools import partial
 from unittest.mock import patch

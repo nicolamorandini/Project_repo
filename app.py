@@ -1,7 +1,7 @@
-"""Real Flatfox listings, saved ML benchmark and transport costs.
+"""Streamlit app: compare real Flatfox listings, ML fair-rent estimates and commuting costs.
 
-AI assistance: ChatGPT, 2026-11-28 and 2026-11-30. Adapted Jan's map,
-municipality comparison, filters and cost chart to Jordi's real-data app.
+Developed by the team with coding assistance from ChatGPT (2026-11-16, 2026-11-28, 2026-11-29, 2026-11-30)
+and Claude (2026-12-01, 2026-12-08, 2026-12-10). Details per change in AI_LOG.csv.
 """
 import altair as alt
 import pandas as pd
@@ -57,6 +57,7 @@ def select_map_pin():
 
 
 def clear_pin():
+    """Remove the currently selected map pin so the selector shows all filtered flats."""
     st.session_state.pop('pin_id', None)
 
 
@@ -88,6 +89,7 @@ TOWN_COLUMNS = {
 }
 
 
+# --- 1. Load real listings and ML fair-rent predictions ---
 try:
     listings, metadata = listing_data()
 except Exception as error:
@@ -95,7 +97,9 @@ except Exception as error:
     st.info('Use Python 3.12 and install requirements.txt. No fictional fallback is used.')
     st.stop()
 
+# --- 2. Sidebar: user preferences, workplace destination and listing filters ---
 st.sidebar.header('Your preferences')
+# Optional custom Swiss workplace address (blank = default Zürich HB comparison).
 address = st.sidebar.text_input('Workplace address (optional)', placeholder='Street, number and Swiss town',
                                 help='Leave empty to use the Zürich HB station estimates.').strip()
 destination = None
@@ -111,12 +115,14 @@ if address:
     destination = st.sidebar.selectbox('Matched workplace', matches, format_func=lambda item: item[0])
 destination_name = destination[0] if destination else 'Zürich HB'
 st.caption(f'Compare real Flatfox asking rents and monthly commuting costs to {destination_name}.')
+# Convert salary and working hours into an hourly opportunity cost for commuting time.
 salary = st.sidebar.number_input('Annual salary including 13th salary (CHF)', min_value=0.0, value=85000.0, step=5000.0)
 weekly_hours = st.sidebar.number_input('Weekly working hours', min_value=1.0, value=40.0, step=1.0)
 fraction = st.sidebar.slider('Fraction of hourly pay assigned to travel time', 0.0, 1.0, 1.0, 0.1)
 days = st.sidebar.number_input('Office days per month', min_value=0, max_value=31, value=20)
 hourly = salary_to_hourly_value(salary, weekly_hours, fraction)
 st.sidebar.caption(f'Time value: CHF {hourly:.2f}/hour. Enter your salary to include time costs.')
+# Apartment search criteria (budget, room count) and transport mode selection.
 budget = st.sidebar.number_input('Maximum gross monthly rent (CHF)', min_value=0.0, value=float(listings.rent_gross.max()), step=100.0)
 rooms = st.sidebar.number_input('Rooms (0 = any)', min_value=0.0, value=0.0, step=0.5)
 room_match = st.sidebar.radio('Room preference', ['At least', 'Exactly'], horizontal=True)
@@ -131,6 +137,7 @@ if mode == 'Public transport':
 p = st.sidebar.slider('Fair-rent ranking weight p', 0.0, 1.0, 0.5, 0.1,
                       help='How much the ML model counts in the "Fair-rent score" ranking. '
                            '0 = ignore the model; higher = move apartments the model sees as underpriced up.')
+# Load station-to-HB transport snapshot and align Flatfox place names to canonical towns.
 if not destination:
     try:
         transport = load_transport(fare_class=fare_class, annual=annual)
@@ -140,6 +147,7 @@ if not destination:
     route_names = transport.set_index(municipality_key(transport.municipality)).municipality
     canonical = municipality_key(listings.municipality).map(route_names)
     listings = listings.assign(municipality=canonical.fillna(listings.municipality))
+# Apply municipality, rent budget and room filters before map and ranking calculations.
 municipalities = st.sidebar.multiselect('Municipalities (empty = all)', sorted(listings.municipality.unique()))
 room_filter = listings.rooms.eq(rooms) if room_match == 'Exactly' else listings.rooms.ge(rooms)
 filtered = listings[(listings.rent_gross <= budget) & room_filter].copy()
@@ -174,8 +182,10 @@ with st.expander('How the fair-rent model works'):
     importance = metadata['importance'].rename(index=FEATURE_NAMES)
     st.caption('What the model relies on most (feature importance):')
     bars(importance.rename('Importance').rename_axis('Feature').reset_index(), 'Feature', 'Importance')
+# --- 3. Join commuting routes (custom workplace API vs. Zürich HB database) ---
 route_scope = 'HB'
 if destination:
+    # Reset cached workplace routes whenever destination, mode or timetable date changes.
     travel_date = next_tuesday()
     route_scope = f'{destination[1:]}/{mode}/{travel_date}'
     if st.session_state.get('route_scope') != route_scope:
@@ -214,6 +224,7 @@ else:
                                                                      joined.loc[in_zurich, 'lon'])
     joined.loc[in_zurich & joined.pt_minutes.notna(), 'time_source'] = 'Estimate (distance to HB)'
 
+# --- 4. Interactive map (left) and apartment preview column (right) ---
 st.subheader('Apartment locations')
 map_col, preview_area = st.columns([1.7, 1], gap='medium')
 coordinates = filtered.loc[filtered.lat.between(-90, 90) & filtered.lon.between(-180, 180),
@@ -236,6 +247,7 @@ else:
                     alt='Clickable map of filtered apartment listings')
     map_col.caption(f'Click a pin to preview an apartment. {len(coordinates):,} of {len(filtered):,} matching listings mapped.')
 
+# --- 5. Public transport ranking and municipality comparison (or vehicle table) ---
 if mode == 'Public transport':
     if destination:
         st.caption(f'Timetable search for {travel_date} at 08:00, including access and transfer time. '
@@ -243,9 +255,11 @@ if mode == 'Public transport':
     else:
         st.caption('Travel times: municipality station → Zürich HB, not door to door. '
                    'Pass prices and route-zone counts come from the team CSVs; expired tariffs are excluded.')
+    # Only rank flats that have a valid fare (and a travel time whenever time has a cost).
     needs_time = days > 0 and hourly > 0
     ready = joined.transport_monthly.notna() & (joined.pt_minutes.notna() | (not needs_time))
     ranked = joined.loc[ready].copy()
+    # Compute monthly cash cost, commuting time cost, total cost and fair-rent score per listing.
     results = []
     for row in ranked.itertuples():
         duration = float(row.pt_minutes) if pd.notna(row.pt_minutes) else None
@@ -291,6 +305,7 @@ else:
     st.dataframe(filtered[['id', 'municipality', 'rooms', 'surface_m2', 'rent_gross', 'fair_rent', 'verdict', 'url']],
                  column_config=RANKING_COLUMNS, hide_index=True)
 
+# --- 6. Selected apartment preview card (photo, address and live Flatfox link) ---
 detail_order = list(ranked.id) + list(filtered.loc[~filtered.id.isin(ranked.id), 'id']) if mode == 'Public transport' else list(filtered.id)
 options = filtered.set_index('id').loc[detail_order]
 pin_id = st.session_state.get('pin_id')
@@ -324,6 +339,7 @@ with info_col:
     info_col.caption('Monthly gross rent + transport + the value you assign to commuting time.')
     info_col.link_button('View listing on Flatfox', flat.url)
 
+# --- 7. Detailed monthly cost breakdown and bar chart for the selected apartment ---
 st.subheader('Apartment details and cost breakdown')
 r1, r2, r3 = st.columns(3)
 r1.metric('Gross rent', f'CHF {flat.rent_gross:,.0f}')

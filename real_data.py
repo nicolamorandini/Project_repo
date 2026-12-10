@@ -1,4 +1,8 @@
-"""Real listing/model adapters. AI assistance: ChatGPT, 2026-11-28."""
+"""Real listing, ML fair-rent model, and transport data adapters.
+
+Developed by the team with coding assistance from ChatGPT (2026-11-28) and Claude (2026-12-01, 2026-12-08).
+Details per change in AI_LOG.csv.
+"""
 from pathlib import Path
 import sqlite3
 import warnings
@@ -21,11 +25,13 @@ def load_listings(base=BASE):
     required = ['id', 'municipality', 'rooms', 'surface_m2', 'year_built', 'lat', 'lon', 'rent_gross', 'url']
     if not set(required).issubset(df.columns):
         raise ValueError('The listings table does not have the expected Flatfox columns.')
+    # Convert numeric columns and keep only complete, positive, unique listings.
     for name in ['rooms', 'surface_m2', 'year_built', 'lat', 'lon', 'rent_gross']:
         df[name] = pd.to_numeric(df[name], errors='coerce')
     numeric = df[['rooms', 'surface_m2', 'lat', 'lon', 'rent_gross']]
     valid = np.isfinite(numeric).all(axis=1) & (df['rooms'] > 0) & (df['surface_m2'] > 0) & (df['rent_gross'] > 0)
     df = df.loc[valid].drop_duplicates('id').copy()
+    # Unify English and German spelling of Zürich for municipality joins.
     df['municipality'] = df['municipality'].str.strip().replace({'Zurich': 'Zürich'})
     return df
 
@@ -62,9 +68,12 @@ def predict_rents(listings, base=BASE):
     town_m2 = test.municipality.map(m2_price.groupby(train.municipality).mean()).fillna(m2_price.mean())
     baseline_mae = float(mean_absolute_error(test.rent_gross, town_m2 * test.surface_m2))
     importance = pd.Series(model.feature_importances_, index=FEATURES).sort_values(ascending=False)
+    # Predict gross monthly rent = predicted CHF/m² × living area.
     result = listings.copy()
     result['fair_rent'] = model.predict(model_features(result, median)) * result.surface_m2
+    # Flag rows that belonged to the 70% training split (not out-of-sample valuations).
     result['model_training_listing'] = result.id.isin(train.id)
+    # Classify listings using the held-out MAE as the fair-price tolerance band.
     gap = result.rent_gross - result.fair_rent
     result['verdict'] = np.select([gap < -mae, gap > mae], ['Underpriced', 'Overpriced'], default='Within model error')
     return result, {'year_median': float(median), 'mae': mae, 'test_count': len(test),
@@ -72,11 +81,14 @@ def predict_rents(listings, base=BASE):
 
 
 def valid_pass_prices(base=BASE, fare_class=2, annual=False, today=None):
+    """Return ZVV pass prices valid on the given date for the chosen class and billing period."""
     today = pd.Timestamp(today or pd.Timestamp.today().date())
     prices = pd.read_csv(base / 'zvv_pass_prices.csv')
+    # Filter to the selected travel class and exclude tariffs outside their validity window.
     prices = prices[(prices.fare_class == fare_class) &
                     (pd.to_datetime(prices.valid_from) <= today) &
                     (pd.to_datetime(prices.valid_until) >= today)].copy()
+    # Annual passes are converted to a monthly equivalent by dividing by 12.
     prices['transport_monthly'] = prices.annual_chf / 12 if annual else prices.monthly_chf
     return prices
 

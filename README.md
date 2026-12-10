@@ -16,20 +16,13 @@ The planned app compares:
 The aim is to show how a cheaper apartment can become less attractive
 once transport costs and commuting time are considered.
 
-## Combined app — 30 November 2026
+## Overview
 
-The app now reads 1,411 real Flatfox listings from `data/wohnungen.db`,
-uses Nicola's saved `model.joblib` for gross fair-rent predictions, and
-joins municipality transport data and tariff CSVs. It never reads
-`data/test_listings.csv` or inserts fictional listing/route values.
+The app reads 1,411 real Flatfox listings from `data/wohnungen.db`, uses our saved Random Forest model (`model.joblib`) for gross fair-rent predictions, and combines municipality transport data, ZVV tariff CSVs and live routing APIs. It never reads `data/test_listings.csv` or inserts fictional listing/route values.
 
-Jan's map shows the listings matching your room, municipality and budget
-filters. For public transport, the town comparison shows the count and
-median costs of apartments with enough data to calculate the total. Sort by
-rent plus transport, total including time, or Jordi's fair-rent score.
-Select an apartment to see its monthly rent, transport cost and commuting
-time value in one chart. For bike, motorbike and car, enter the selected
-apartment's missing route and ownership inputs to see its breakdown.
+The interactive PyDeck map shows all listings matching your room, municipality and budget filters. For public transport, the town comparison shows the count and median costs of apartments with enough data to calculate the total. You can rank apartments by rent plus transport, total including commuting time, or the fair-rent preference score. An expandable model box explains the Random Forest benchmark (held-out MAE vs. municipality-average baseline and feature importance).
+
+Select an apartment (from the map or dropdown) to inspect its monthly gross rent, transport cost, commuting time value, fair-rent verdict and cost breakdown chart. For bike, motorbike and car, missing routes to Zürich HB are fetched automatically via OSRM (with manual fallback if offline), and car fuel costs can be calculated from built-in reference models, the bundled US EPA catalogue or custom inputs, alongside editable Allianz Switzerland ownership benchmarks.
 
 Click a map pin to see the listing's public Flatfox address, cover photo
 when available, and estimated monthly cost. Units sharing coordinates
@@ -65,15 +58,16 @@ and [NetworkPass fares](https://www.zvv.ch/en/travelcards-and-tickets/travelcard
 Travel times are station-to-HB, not apartment-to-office. Timetable dates
 are displayed. Refresh transport data as needed; listings are snapshots.
 
-Bike/car route columns are read when available. Motorbike routes, missing
-bike/car routes and vehicle ownership costs must be entered by the user.
-There are no fictional vehicle price defaults. Full vehicle ownership costs
-include depreciation, so they must not be described as cash bills.
+Stored bike/car route columns are read when available; otherwise road routes
+to Zürich HB are requested automatically via OSRM / OpenStreetMap (with manual
+override if desired or offline). Car fuel and ownership defaults cite public
+Swiss/EPA references and remain fully editable; bike and motorbike cost inputs
+are entered by the user. Full vehicle ownership costs include depreciation, so
+they are not described as cash bills.
 
-### Run the integrated app
+### Run the application
 
-Use Python 3.12. The saved scikit-learn 1.9.0 model needs a newer environment
-than the original Python 3.9 cost demo. Do not reuse that old environment.
+Use Python 3.12 so the installed `scikit-learn==1.9.0` matches the saved `model.joblib`.
 
 ```bash
 python3.12 -m venv .venv
@@ -82,8 +76,10 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
-A Python 3.12 environment is already prepared in Jordi's `integrated_project`
-folder. From that folder, run `.venv/bin/python -m streamlit run app.py`.
+On macOS, once `.venv` is created in the repository folder, you can also double-click `Launch_App.command`.
+
+> **Note on ZVV timetable and tariff validity (from 13 December 2026):**
+> The bundled ZVV NetworkPass tariffs in `zvv_pass_prices.csv` are valid for the 2025/2026 timetable period (`2025-12-14` to `2026-12-12`). Because the annual Swiss/ZVV timetable changes on **13 December 2026**, official fares and timetable data for the new period are not bundled in this submission. By design, the app checks tariff validity dates and excludes expired fares rather than displaying outdated or unverified prices. When running the app on or after 13 December 2026 (or querying a custom workplace whose next weekday timetable date falls on/after 13 December), public-transport rankings will have no active bundled fares until `zvv_pass_prices.csv` is updated; users can still enter a manual monthly fare in the apartment preview or use the Bike, Motorbike and Car modes.
 
 ### Refresh public transport data
 
@@ -106,19 +102,30 @@ missing routes, expired prices, annual pass conversion and Streamlit mode change
 
 ## Repository files
 
-| File | Purpose |
+| File / Folder | Purpose |
 | --- | --- |
-| app.py | Real listing filters, public transport ranking and vehicle cost details |
-| real_data.py | SQLite, ML preprocessing/predictions and transport joins |
-| requirements.txt | Tested dependencies for Python 3.12 |
-| transport.db | Collected route-time snapshot |
-| costs.py | Monthly cost, hourly time value and ranking functions |
-| example.py | Demonstrates the calculations with fictional inputs |
-| test_costs.py | Nine automated checks for the cost functions |
-| municipalities.csv | Municipality and transport-zone inputs |
-| zvv_pass_prices.csv | Transport tariff inputs |
-| transport_pipeline.py | Collects travel data and stores it in SQLite |
-| transport_steps.ipynb | Notebook for the transport workflow |
+| `app.py` | Main Streamlit web application (filters, map, ranking, ML model box, cost breakdown) |
+| `real_data.py` | SQLite listing loader, ML preprocessing/predictions, ZVV tariff & route joins |
+| `costs.py` | Monthly cash/time cost, hourly time valuation and fair-rent ranking score functions |
+| `transport_modes.py` | Monthly cost model for bike, motorbike and car (energy, maintenance, ownership, parking) |
+| `car_fuel.py` | Car fuel-rate selector (starter VW models, US EPA catalogue, custom L/100 km & CHF/L) |
+| `workplace.py` | Live Swiss workplace geocoding (swisstopo), ÖV routing (transport.opendata.ch) & OSRM road routing |
+| `listing_preview.py` | On-demand Flatfox public address and cover photo preview for selected map pins |
+| `transport_pipeline.py` | Collects station-to-HB public transport times and builds `transport.db` |
+| `ml_model.ipynb` | Random Forest training, baseline comparison (MAE 530 vs. 902 CHF) and model export |
+| `model.joblib` | Trained scikit-learn 1.9.0 Random Forest model |
+| `Flatfox_protocollAPI.ipynb` | Flatfox API extraction, cleaning and SQLite export (`data/wohnungen.db`) |
+| `transport_steps.ipynb` | Step-by-step notebook for running the transport data pipeline |
+| `data/` | `wohnungen.db` (1,411 listings), `flatfox_zurich.csv`, `zvv_stop_zones.csv`, `epa_cars.csv.gz` (plus legacy `test_listings.csv`, unused by the app) |
+| `transport.db` | Collected station-to-HB route-time snapshot (SQLite) |
+| `municipalities.csv` | Municipality stations and ZVV route-zone counts |
+| `zvv_pass_prices.csv` | Official ZVV NetworkPass monthly/annual fares with validity dates |
+| `test_costs.py` | 9 unit tests for the cost and ranking functions |
+| `test_real_data.py` | 8 integration tests covering real data, ML predictions, routing and Streamlit UI |
+| `example.py` | Standalone CLI example demonstrating the cost and score formulas |
+| `requirements.txt` | Pinned Python 3.12 dependencies (`requirements_app.txt` references it) |
+| `Launch_App.command` | macOS launcher script using `.venv/bin/python` |
+| `AI_LOG.csv` | Complete log of GenAI usage across team members, dates, tools and files |
 
 ## Setup
 
@@ -249,7 +256,11 @@ The transport workflow measures journeys from a municipality's station
 to Zürich HB. It does not yet include the apartment-to-station journey.
 
 Missing travel times or prices must not be treated as zero.
-Tariff validity and route-zone counts need verification.
+Tariff validity is enforced automatically: `zvv_pass_prices.csv` covers the
+2025/2026 timetable period through `2026-12-12` (the annual Swiss/ZVV
+timetable change takes place on `2026-12-13`, so fares for the new period
+must be added to `zvv_pass_prices.csv` before automatic public-transport
+rankings work past that date). Route-zone counts need verification.
 
 Predicted fair rent is a statistical benchmark, not a guarantee of
 an apartment's true value.
@@ -258,25 +269,14 @@ Municipal taxes and additional transport modes are optional extensions.
 
 ## Team responsibilities
 
-- Paul Berkmann: rent data.
-- Jan-Nicklas Bentz: transport data.
-- Nicola Morandini: machine learning.
-- Jordi Martinez: cost calculation and delivery documentation.
-
-The Streamlit interface owner is still to be confirmed.
+- **Paul Berkmann:** rent data extraction, cleaning and SQLite database (`Flatfox_protocollAPI.ipynb`, `data/wohnungen.db`).
+- **Jan-Nicklas Bentz:** transport data pipeline, ZVV tariffs and initial map/Streamlit UI (`transport_pipeline.py`, `transport_steps.ipynb`, `transport.db`, `app.py`).
+- **Nicola Morandini:** fair-rent ML model, Zürich city travel-time estimation, ML UI integration, OSRM auto-routing and repository maintenance (`ml_model.ipynb`, `model.joblib`, `real_data.py`, `app.py`).
+- **Jordi Martinez:** cost and vehicle models, full real-data app integration, workplace routing, automated tests and documentation (`costs.py`, `transport_modes.py`, `car_fuel.py`, `workplace.py`, `listing_preview.py`, `real_data.py`, `app.py`, `test_*.py`, `README.md`).
 
 ## AI assistance and contributions
 
-ChatGPT assisted with generating and explaining costs.py, example.py
-and test_costs.py, preparing this README, and guiding testing and GitHub use.
-
-Jordi ran the cost example and all nine tests locally, and uploaded
-the cost files to the shared repository.
-
-AI assistance is acknowledged in the generated Python files and listed
-in AI_LOG.csv (date, team member, tool, purpose and files). Each team member
-adds their own entries. The shared project tracker contains the contribution
-matrix.
+GenAI tools (ChatGPT and Claude, plus Antigravity/Gemini for comments and documentation) were used as coding assistants alongside the team's own design, implementation and testing. Relevant files acknowledge this assistance in their header comments and all uses are recorded transparently in [`AI_LOG.csv`](AI_LOG.csv) (date, team member, tool, purpose, files, and whether generated code was used). Team contributions and GenAI reflection are presented in the project video.
 
 ### Workplace journeys
 
