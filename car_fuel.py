@@ -1,4 +1,7 @@
-"""Petrol and diesel fuel-cost inputs for the Streamlit commute estimate."""
+"""Petrol and diesel fuel-cost inputs for the Streamlit commute estimate.
+
+Jordi Martinez, with coding assistance from ChatGPT (2026-12-01). Details in AI_LOG.csv.
+"""
 import json
 import math
 from pathlib import Path
