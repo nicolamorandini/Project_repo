@@ -1,4 +1,4 @@
-"""Petrol and diesel inputs for the Streamlit commute estimate."""
+"""Petrol and diesel fuel-cost inputs for the Streamlit commute estimate."""
 import json
 import math
 from pathlib import Path
@@ -43,10 +43,13 @@ def read_catalogue(modified_ns):
 
 @st.cache_data
 def epa_cars():
+    """Load the bundled compressed US EPA fuel-economy dataset."""
     return pd.read_csv(CATALOGUE.with_name('epa_cars.csv.gz'))
 
 
 def car_energy_rate():
+    """Render Streamlit inputs for selecting a car or fuel rate and return CHF/km (or None)."""
+    # Start with built-in VW reference models and extend with an optional local JSON catalogue.
     cars = STARTER.copy()
     if CATALOGUE.exists():
         try:
@@ -59,6 +62,7 @@ def car_energy_rate():
         return None
     if choice == 'Enter energy cost per km':
         return st.number_input('Energy cost per km (CHF)', min_value=0.0, value=None, format='%.3f')
+    # Branch 1: searchable US EPA database filtered by make -> model year -> engine variant.
     if choice == 'Search US EPA catalogue':
         st.caption('US-market engines and EPA combined fuel ratings. Match your engine and transmission. '
                    'Adjust the pump price for your fuel grade.')
@@ -75,9 +79,11 @@ def car_energy_rate():
         row = variants.loc[choice]
         fuel, consumption = row.fuel, float(row.litres)
         st.caption('[US EPA fuel economy data](https://www.fueleconomy.gov/feg/download.shtml)')
+    # Branch 2: starter VW models or locally downloaded Auto-Data.net specifications.
     elif choice in cars:
         fuel, consumption, source = cars[choice]
         st.caption(f'{fuel} · Combined consumption from [vehicle specifications]({source}).')
+    # Branch 3: manual fuel type and consumption entry.
     else:
         fuel = st.selectbox('Fuel type', list(PRICES))
         consumption = None
@@ -85,10 +91,12 @@ def car_energy_rate():
     price = st.number_input(f'{fuel} price (CHF/L)', min_value=0.001, value=PRICES[fuel], step=0.01,
                             format='%.3f', key='pump_price_' + fuel)
     st.caption(f'Default from the [Swiss average on 23 November 2026]({PRICE_SOURCE}). Enter your pump price to update it.')
+    # Convert L/100 km and CHF/L into CHF/km.
     return litres * price / 100 if litres is not None else None
 
 
 if __name__ == '__main__':
+    # Optional CLI helper to download an Auto-Data.net JSON catalogue with a user access code.
     import getpass
     import os
     import tempfile
